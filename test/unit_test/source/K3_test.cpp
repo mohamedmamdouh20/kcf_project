@@ -124,7 +124,7 @@ TEST_P(K3RvvTest, MatchesScalar)
 // bin is the hardest case for the votes: neighbouring cells then write to the same addresses.
 INSTANTIATE_TEST_SUITE_P(Sizes, K3RvvTest,
     ::testing::Combine(
-        ::testing::Values(4, 7, 12, 32, 36, 70),
+        ::testing::Values(4, 7, 12, 24, 28, 32, 36, 70),   // 1 to 17 cells; the votes go 4 cells at a time
         ::testing::Values(4, 8, 27),
         ::testing::Values(false, true)));
 #endif  // __riscv_vector

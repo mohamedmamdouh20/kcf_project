@@ -42,6 +42,17 @@ inline float LargestDifference(const float *a, const float *b, int n)
     return largest;
 }
 
+// Compares both outputs, prints how many values are wrong, and returns whether all are right.
+// limit: largest difference allowed; 0 = the same bits are expected.
+inline bool SameOutput(const char *name, const float *scalar, const float *rvv, int n, float limit)
+{
+    int wrong = 0;
+    for (int i = 0; i < n; i++)
+        if (!(LargestDifference(scalar + i, rvv + i, 1) <= limit)) wrong++;
+    printf("  check %s: %d of %d values wrong\n", name, wrong, n);
+    return wrong == 0;
+}
+
 // Times both versions: one untimed run each, so that the data is in the caches for both, then
 // the mean of KCF_BENCH_LOOPS runs. count = number of elements, for "per cycle" numbers.
 template <typename Scalar, typename Rvv>
@@ -71,7 +82,8 @@ inline void CompareVersions(const char *name, int count, Scalar &&scalar, Rvv &&
 // Last line of every benchmark; the build looks for these words. Returns the exit code.
 inline int Finish(bool correct)
 {
-    printf(correct ? "Output is correct.\n" : "Output is wrong!\n");
+    if (correct) printf("Output is correct.\n");
+    else         printf("Output is wrong!\n");
     return correct ? 0 : 1;
 }
 

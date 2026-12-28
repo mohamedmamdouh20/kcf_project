@@ -17,5 +17,5 @@ int main()
         [&] { vec::k3_histogram_rvv(state.mag, state.bin, w, h, hist_rvv, state.hist_work); });
 
     // Another order of additions: allow one part in 100,000 of the largest value (about 5,000).
-    return Finish(LargestDifference(hist_scalar, hist_rvv, ref::K3_BINS * state.grid_w * state.grid_h) <= 0.05f);
+    return Finish(SameOutput("histogram", hist_scalar, hist_rvv, ref::K3_BINS * state.grid_w * state.grid_h, 0.05f));
 }

@@ -16,7 +16,9 @@ int main()
         [&] { ref::k2_gradient_scalar(state.patch, w, h, 1, mag_scalar, bin_scalar); },
         [&] { vec::k2_gradient_rvv(state.patch, w, h, 1, mag_rvv, bin_rvv); });
 
-    bool same = LargestDifference(mag_scalar, mag_rvv, w * h) == 0.0f;
-    for (int i = 0; i < w * h; i++) same = same && bin_scalar[i] == bin_rvv[i];
-    return Finish(same);
+    int wrong_bins = 0;
+    for (int i = 0; i < w * h; i++) wrong_bins += bin_scalar[i] != bin_rvv[i];
+    printf("  check bins: %d of %d values wrong\n", wrong_bins, w * h);
+    const bool same = SameOutput("magnitudes", mag_scalar, mag_rvv, w * h, 0.0f);
+    return Finish(same && wrong_bins == 0);
 }

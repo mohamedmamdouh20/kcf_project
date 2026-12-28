@@ -117,6 +117,54 @@ static void CheckBlend()
     Compare("blend", a, b, N);
 }
 
+// Single instructions, against the same calculation in plain C++. All on 8 or 16 made-up values.
+static void Report(const char *name, int wrong, int n) { printf("%s: %d of %d wrong\n", name, wrong, n); }
+
+static void CheckInstructions()
+{
+    enum { N = 16 };
+    static uint8_t  byte[N], other[N], place[N], byte_out[N];
+    static uint16_t half[N], half_out[N];
+    static uint32_t word_out[N];
+    static float    float_out[N];
+    for (int i = 0; i < N; i++)
+    {
+        byte[i]  = (uint8_t)(i * 37 + 11);
+        other[i] = (uint8_t)(i * 91 + 200);
+        place[i] = (uint8_t)(i * 7 % N);
+        half[i]  = (uint16_t)(i * 1000 + 5);
+    }
+    printf("-- single instructions\n");
+    int wrong = 0;
+    __riscv_vse8_v_u8m1(byte_out, __riscv_vrgather_vv_u8m1(__riscv_vle8_v_u8m1(byte, N), __riscv_vle8_v_u8m1(place, N), N), N);
+    for (int i = 0; i < N; i++) wrong += byte_out[i] != byte[place[i]];
+    Report("vrgather", wrong, N);
+
+    wrong = 0;
+    __riscv_vse32_v_u32m4(word_out, __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(byte, N), N), N);
+    for (int i = 0; i < N; i++) wrong += word_out[i] != byte[i];
+    Report("vzext.vf4", wrong, N);
+
+    wrong = 0;
+    __riscv_vse16_v_u16m1(half_out, __riscv_vzext_vf2_u16m1(__riscv_vle8_v_u8mf2(byte, 8), 8), 8);
+    for (int i = 0; i < 8; i++) wrong += half_out[i] != byte[i];
+    Report("vzext.vf2", wrong, 8);
+
+    wrong = 0;
+    __riscv_vse16_v_u16m1(half_out, __riscv_vwsubu_vv_u16m1(__riscv_vle8_v_u8mf2(byte, 8), __riscv_vle8_v_u8mf2(other, 8), 8), 8);
+    for (int i = 0; i < 8; i++) wrong += half_out[i] != (uint16_t)(byte[i] - other[i]);
+    Report("vwsubu", wrong, 8);
+
+    wrong = 0;
+    __riscv_vse32_v_f32m2(float_out, __riscv_vfwcvt_f_xu_v_f32m2(__riscv_vle16_v_u16m1(half, 8), 8), 8);
+    for (int i = 0; i < 8; i++)
+    {
+        if (float_out[i] == (float)half[i]) continue;
+        if (wrong++ < 3) printf("  %d became %f (%x)\n", (int)half[i], float_out[i], as_bits(float_out[i]));
+    }
+    Report("vfwcvt.f.xu", wrong, 8);
+}
+
 // ---- part 2 -------------------------------------------------------------------------------
 
 alignas(64) static uint8_t memory[8192];
@@ -158,6 +206,13 @@ __attribute__((noinline)) static void Costs()
          "vsetvli zero, zero, e32, m2, ta, ma\n vfadd.vv v12, v16, v16\n vfadd.vv v14, v16, v16");
     COST("4 adds, length 7 only", "vsetvli t1, a2, e32, m2, ta, ma",
          "vfadd.vv v8, v16, v16\n vfadd.vv v10, v16, v16\n vfadd.vv v12, v16, v16\n vfadd.vv v14, v16, v16");
+    COST("4 adds, length set with vsetivli", "",
+         "vsetivli zero, 8, e32, m2, ta, ma\n vfadd.vv v8, v16, v16\n vfadd.vv v10, v16, v16\n"
+         "vsetivli zero, 8, e32, m2, ta, ma\n vfadd.vv v12, v16, v16\n vfadd.vv v14, v16, v16");
+    COST("4 loads into the same register", "vsetivli zero, 4, e32, m1, ta, ma",
+         "vle32.v v8, (a0)\n vle32.v v8, (a1)\n vle32.v v8, (a0)\n vle32.v v8, (a1)");
+    COST("4 loads into different registers", "vsetivli zero, 4, e32, m1, ta, ma",
+         "vle32.v v8, (a0)\n vle32.v v9, (a1)\n vle32.v v10, (a0)\n vle32.v v11, (a1)");
     COST("byte load, 16-byte address", "vsetivli zero, 16, e8, m1, ta, ma", "vle8.v v8, (a0)");
     COST("byte load, odd address", "vsetivli zero, 16, e8, m1, ta, ma\n addi a0, a0, 3", "vle8.v v8, (a0)");
     COST("byte load, 15 of 16", "vsetivli zero, 15, e8, m1, ta, ma", "vle8.v v8, (a0)");
@@ -193,6 +248,7 @@ int main()
     CheckAxis("columns", roi.w, w);
     CheckAxis("rows", roi.h, h);
     CheckBlend();
+    CheckInstructions();
     ref::k1_resize_scalar(frame, roi, w, h, out_scalar);
     vec::k1_resize_rvv(frame, roi, w, h, out_rvv);
     printf("-- whole kernel\n");

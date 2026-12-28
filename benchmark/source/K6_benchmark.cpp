@@ -17,5 +17,6 @@ int main()
     CompareVersions("K6 peak", rows * cols,
         [&] { a = ref::k6_peak_scalar(state.response, rows, cols); },
         [&] { b = vec::k6_peak_rvv(state.response, rows, cols); });
+    printf("  check peak: scalar %f %f %f, rvv %f %f %f\n", a.dx, a.dy, a.value, b.dx, b.dy, b.value);
     return Finish(a.dx == b.dx && a.dy == b.dy && a.value == b.value);
 }

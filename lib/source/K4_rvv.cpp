@@ -2,6 +2,7 @@
 #include <cfloat>
 #include <cstddef>
 #include <riscv_vector.h>
+#include "rvv_loop.hpp"
 
 namespace
 {
@@ -9,9 +10,8 @@ namespace
    128-bit registers; the sum stays in registers for all 9 bins. */
 void cell_energy(const float *hist, int cells, float *energy)
 {
-    for (int i = 0; i < cells; )
+    vec::for_each_m8(cells, [&](int i, size_t vl) RVV_BODY
     {
-        const size_t vl = __riscv_vsetvl_e32m8(cells - i);
         vfloat32m8_t sum = __riscv_vfmv_v_f_f32m8(0.0f, vl);
         for (int b = 0; b < ref::K3_UNSIGNED; b++)
         {
@@ -19,31 +19,28 @@ void cell_energy(const float *hist, int cells, float *energy)
             sum = __riscv_vfmacc_vv_f32m8(sum, v, v, vl);
         }
         __riscv_vse32_v_f32m8(energy + i, sum, vl);
-        i += (int)vl;
-    }
+    });
 }
 
 /* Replace the energy of cell (y, x) by 1 / norm of the 2 x 2 block whose top-left cell is (y, x).
    Every block is used by 4 cells, so its slow square root and division are done once here, not
-   4 times as in the scalar version. In place: a block only reads cells that come later. */
+   4 times as in the scalar version. In place: a block only reads cells that come later.
+   One loop runs over all rows. It also makes "blocks" from the last cell of a row and the first
+   of the next; nobody reads those, and it saves setting the vector length again for every row. */
 void block_inverse_norms(float *energy, int grid_w, int grid_h)
 {
-    for (int y = 0; y < grid_h - 1; y++)
+    const int blocks = grid_w * (grid_h - 1) - 1;
+    vec::for_each_m4(blocks, [&](int i, size_t vl) RVV_BODY
     {
-        float *top = energy + y * grid_w;
+        float *top = energy + i;
         const float *bottom = top + grid_w;
-        for (int x = 0; x < grid_w - 1; )
-        {
-            const size_t vl = __riscv_vsetvl_e32m4(grid_w - 1 - x);
-            vfloat32m4_t sum = __riscv_vfadd_vv_f32m4(__riscv_vle32_v_f32m4(top + x, vl),
-                                                      __riscv_vle32_v_f32m4(top + x + 1, vl), vl);
-            sum = __riscv_vfadd_vv_f32m4(sum, __riscv_vle32_v_f32m4(bottom + x, vl), vl);
-            sum = __riscv_vfadd_vv_f32m4(sum, __riscv_vle32_v_f32m4(bottom + x + 1, vl), vl);
-            const vfloat32m4_t norm = __riscv_vfadd_vf_f32m4(__riscv_vfsqrt_v_f32m4(sum, vl), FLT_EPSILON, vl);
-            __riscv_vse32_v_f32m4(top + x, __riscv_vfrdiv_vf_f32m4(norm, 1.0f, vl), vl);
-            x += (int)vl;
-        }
-    }
+        vfloat32m4_t sum = __riscv_vfadd_vv_f32m4(__riscv_vle32_v_f32m4(top, vl),
+                                                  __riscv_vle32_v_f32m4(top + 1, vl), vl);
+        sum = __riscv_vfadd_vv_f32m4(sum, __riscv_vle32_v_f32m4(bottom, vl), vl);
+        sum = __riscv_vfadd_vv_f32m4(sum, __riscv_vle32_v_f32m4(bottom + 1, vl), vl);
+        const vfloat32m4_t norm = __riscv_vfadd_vf_f32m4(__riscv_vfsqrt_v_f32m4(sum, vl), FLT_EPSILON, vl);
+        __riscv_vse32_v_f32m4(top, __riscv_vfrdiv_vf_f32m4(norm, 1.0f, vl), vl);
+    });
 }
 
 /* min(v / norm, alpha) */
@@ -71,9 +68,8 @@ void vec::k4_normalize_hann_rvv(const float *hist, const float *hann, int grid_w
        would not fit and be spilled to memory. */
     for (int y = 0; y < out_h; y++)
     {
-        for (int x = 0; x < out_w; )
+        vec::for_each_m2(out_w, [&](int x, size_t vl) RVV_BODY
         {
-            const size_t vl       = __riscv_vsetvl_e32m2(out_w - x);
             const int    cell     = (y + 1) * grid_w + (x + 1);
             const int    out_cell = y * out_w + x;
 
@@ -125,7 +121,6 @@ void vec::k4_normalize_hann_rvv(const float *hist, const float *hann, int grid_w
             __riscv_vse32_v_f32m2(texture_out + out_cells,     __riscv_vfmul_vv_f32m2(texture1, scale, vl), vl);
             __riscv_vse32_v_f32m2(texture_out + 2 * out_cells, __riscv_vfmul_vv_f32m2(texture2, scale, vl), vl);
             __riscv_vse32_v_f32m2(texture_out + 3 * out_cells, __riscv_vfmul_vv_f32m2(texture3, scale, vl), vl);
-            x += (int)vl;
-        }
+        });
     }
 }

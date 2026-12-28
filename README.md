@@ -131,12 +131,17 @@ The RVV functions have the names below with `_rvv` in place of `_scalar`.
 
 | Kernel | What the RVV version does | Compared with scalar |
 |---|---|---|
-| K1 | one normal load per piece of a row, then `vrgather` picks the left and right neighbours inside the register | same bits |
+| K1 | one normal load per piece of a row, then `vrgather` picks the left and right neighbours inside the register; first all the byte work of a row, then all the float work | same bits |
 | K2 | the if / else of the 9 directions becomes masks and merges | same bits |
-| K3 | one vector = the left and right vote of one pixel, which are next to each other in memory; no indexed loads or stores | relative error up to 1e-5 (other order of additions) |
+| K3 | one vector = the left and right vote of one pixel, which are next to each other in memory; 4 pixels overlap in time; no indexed loads or stores | relative error up to 1e-5 (other order of additions) |
 | K4 | each block norm is computed once instead of 4 times; 8 cells at a time | relative error up to 1e-6 |
-| K5 | complex arithmetic and `exp` on 16 values at a time; channel sums stay in registers | same bits, except the norm (1e-6) |
+| K5 | complex arithmetic and `exp` on 16 or 32 values at a time; channel sums stay in registers | same bits, except the norm (1e-6) |
 | K6 | maximum by reduction, then the first place that holds it | same bits |
+
+**Speed rules, from measurements on gem5** (`Check_benchmark`): one `vsetvl` costs about 14 cycles, so
+the main loops set the vector length once and never change the element size (`rvv_loop.hpp`).
+Indexed and strided loads are slow (28 cycles for 8 floats). `vfwcvt` is avoided, because K1 gave
+wrong numbers on our gem5 with it, although the same code was right on QEMU.
 
 The counts of values are for 128-bit vector registers. The code asks the processor for the length,
 so other lengths work without changes.
@@ -161,9 +166,9 @@ with the scalar ones, including sizes that do not fill a whole vector.
 
 ### Running the KCF tests on Linux or WSL
 
-The commands are the same as for `Add`, only the test names are new. There are 727 tests:
-478 for the scalar kernels, 189 for the RVV kernels and 60 for `Add`. The scalar ones and `Add`
-pass on QEMU. The full set with the RVV kernels has not been confirmed on QEMU yet.
+The commands are the same as for `Add`, only the test names are new. There are 739 tests:
+478 for the scalar kernels, 201 for the RVV kernels and 60 for `Add`. All tests of the
+previous version of the RVV kernels (727) passed on QEMU; the current version has not run there yet.
 
 **1. Put the project in a folder whose path has no spaces.** The run commands are not expected
 to work from a path with spaces. From WSL, for example:

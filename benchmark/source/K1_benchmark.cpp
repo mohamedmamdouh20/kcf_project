@@ -22,5 +22,5 @@ int main()
     CompareVersions("K1 resize", w * h,
         [&] { ref::k1_resize_scalar(frame, roi, w, h, out_scalar); },
         [&] { vec::k1_resize_rvv(frame, roi, w, h, out_rvv); });
-    return Finish(LargestDifference(out_scalar, out_rvv, w * h) == 0.0f);
+    return Finish(SameOutput("patch", out_scalar, out_rvv, w * h, 0.0f));
 }

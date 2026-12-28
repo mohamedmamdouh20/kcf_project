@@ -17,5 +17,5 @@ int main()
                                             ref::K4_ALPHA, out_scalar, state.energy); },
         [&] { vec::k4_normalize_hann_rvv(state.hist, state.hann, state.grid_w, state.grid_h,
                                          ref::K4_ALPHA, out_rvv, state.energy); });
-    return Finish(LargestDifference(out_scalar, out_rvv, ref::K4_FEATURES * cells) <= 1e-5f);
+    return Finish(SameOutput("features", out_scalar, out_rvv, ref::K4_FEATURES * cells, 1e-5f));
 }

@@ -184,3 +184,47 @@ TEST(KcfFlowKnownValues, SurvivesExtremeBoxes)
         }
     }
 }
+
+#ifdef __riscv_vector
+// The whole tracker with RVV kernels must follow the scalar one: every kernel alone, then all.
+// A target that moves and grows, so that the size search is used too.
+template <ImageType Type>
+static float LargestBoxDifference(int kernels)
+{
+    static ref::KcfState rvv_state;
+    const Texture target(11), background(22);
+    Image<uint8_t, Type> frame(FRAME_W, FRAME_H);
+    ref::KcfBox truth = { 50, 36, 36, 30 };
+    ref::KcfParams params = ref::KCF_DEFAULT_PARAMS;
+    Draw(frame, target, background, truth);
+    ref::kcf_flow_init(state, frame, truth, params);
+    params.rvv = kernels;
+    ref::kcf_flow_init(rvv_state, frame, truth, params);
+
+    float largest = 0.0f, zoom = 1.0f;
+    for (int i = 1; i < FRAMES; i++)
+    {
+        zoom *= 1.03f;
+        truth = { truth.x + 1.5f, truth.y + 1.0f, truth.w * 1.03f, truth.h * 1.03f };
+        Draw(frame, target, background, truth, zoom);
+        const ref::KcfBox a = ref::kcf_flow(state, frame), b = ref::kcf_flow(rvv_state, frame);
+        for (const float d : { Abs(a.x - b.x), Abs(a.y - b.y), Abs(a.w - b.w), Abs(a.h - b.h) })
+            if (!(d <= largest)) largest = d;
+    }
+    return largest;
+}
+
+class KcfFlowRvvTest : public ::testing::TestWithParam<int>
+{
+};
+
+TEST_P(KcfFlowRvvTest, SameBoxesAsScalar)
+{
+    EXPECT_TRUE(LargestBoxDifference<ImageType::GRAY>(GetParam()) <= 0.01f);
+    EXPECT_TRUE(LargestBoxDifference<ImageType::RGB>(GetParam()) <= 0.01f);
+}
+
+INSTANTIATE_TEST_SUITE_P(Kernels, KcfFlowRvvTest,
+    ::testing::Values((int)ref::KCF_RVV_K1, (int)ref::KCF_RVV_K2, (int)ref::KCF_RVV_K3, (int)ref::KCF_RVV_K4,
+                      (int)ref::KCF_RVV_K5, (int)ref::KCF_RVV_K6, (int)ref::KCF_RVV_ALL));
+#endif  // __riscv_vector

@@ -4,6 +4,9 @@
 
 #include "reference_cv.hpp"
 #include "kcf_test_utils.hpp"
+#ifdef __riscv_vector
+#include "K2_rvv.hpp"
+#endif
 
 // Expected value: the gradient recomputed in double precision. The bin is checked by what it
 // means: the angle between the gradient and the direction bin * 20 degrees is at most 10 degrees.
@@ -80,3 +83,55 @@ TEST(K2KnownValues, RampHasConstantGradient)
     EXPECT_TRUE(mag[2 * 5 + 2] == 6.0f);
     EXPECT_EQ(0, (int)bin[2 * 5 + 2]);
 }
+
+#ifdef __riscv_vector
+// ---- RVV version: the same bits as the scalar one ----
+class K2RvvTest : public ::testing::TestWithParam<std::tuple<int, int, int>>
+{
+};
+
+TEST_P(K2RvvTest, MatchesScalar)
+{
+    const auto [w, h, channels] = GetParam();
+    static float   in[MAX_CHANNELS * MAX_W * MAX_H], mag[MAX_W * MAX_H], rvv_mag[MAX_W * MAX_H];
+    static uint8_t bin[MAX_W * MAX_H], rvv_bin[MAX_W * MAX_H];
+
+    for (const float step : { 0.0f, 60.0f, 1.0f })   // fractions; few levels: many ties and flat areas; whole levels
+    {
+        FillRandom(in, channels * w * h, 0.0f, 255.0f, 3);
+        if (step > 0.0f)
+            for (int i = 0; i < channels * w * h; i++) in[i] = step * (float)(int)(in[i] / step);
+        for (int i = 0; i < w * h; i++) { rvv_mag[i] = -1.0f; rvv_bin[i] = 99; }
+
+        ref::k2_gradient_scalar(in, w, h, channels, mag, bin);
+        vec::k2_gradient_rvv(in, w, h, channels, rvv_mag, rvv_bin);
+
+        MismatchCounter mismatches;
+        for (int i = 0; i < w * h; i++)
+        {
+            mismatches.Check("magnitude", i, mag[i], rvv_mag[i], 0.0);
+            mismatches.Check("bin", i, bin[i], rvv_bin[i], 0.0);
+        }
+        EXPECT_EQ(0, mismatches.Count());
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Sizes, K2RvvTest,
+    ::testing::Combine(
+        ::testing::Values(1, 2, 3, 6, 17, 18, 19, 67),   // width - 2 pixels are computed per row
+        ::testing::Values(1, 2, 10),
+        ::testing::Values(1, 3)));
+
+TEST(K2RvvKnownValues, MiddleOfEveryBin)
+{
+    for (int b = 0; b < ref::K2_SIGNED_BINS; b++)
+    {
+        float in[9] = {}, mag[9];
+        uint8_t bin[9];
+        in[5] = (float)(50.0 * cos(b * 20 * DEGREE));    // right neighbour of the middle pixel
+        in[7] = (float)(50.0 * sin(b * 20 * DEGREE));    // lower neighbour
+        vec::k2_gradient_rvv(in, 3, 3, 1, mag, bin);
+        EXPECT_EQ(b, (int)bin[4]);
+    }
+}
+#endif  // __riscv_vector

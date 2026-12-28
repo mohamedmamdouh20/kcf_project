@@ -4,6 +4,9 @@
 
 #include "reference_cv.hpp"
 #include "kcf_test_utils.hpp"
+#ifdef __riscv_vector
+#include "K1_rvv.hpp"
+#endif
 
 // Expected value: bilinear interpolation written directly from its definition, in double
 // precision, for one pixel at a time and without the tables of the kernel.
@@ -129,3 +132,55 @@ TEST(K1KnownValues, EnlargeTwoPixelsToFour)
     EXPECT_TRUE(out[2] == 75.0f);
     EXPECT_TRUE(out[3] == 100.0f);
 }
+
+#ifdef __riscv_vector
+// ---- RVV version: the same bits as the scalar one ----
+// Sizes below, at and above vl (e32m4: 16 floats with 128-bit registers).
+template <ImageType Type>
+static int CountRvvDifferences(int frame_w, int frame_h, int out_w, int out_h, ref::K1Roi roi)
+{
+    constexpr int CHANNELS = (Type == ImageType::GRAY) ? 1 : 3;
+    static float expected[3 * MAX_OUT * MAX_OUT], actual[3 * MAX_OUT * MAX_OUT];
+    Image<uint8_t, Type> frame(frame_w, frame_h);
+    PortableRandom random(7);
+    for (int y = 0; y < frame_h; y++)
+        for (int x = 0; x < frame_w; x++)
+            for (int c = 0; c < CHANNELS; c++) frame.SetPixel(x, y, (uint8_t)(random.Get() % 256), c);
+
+    ref::k1_resize_scalar(frame, roi, out_w, out_h, expected);
+    vec::k1_resize_rvv(frame, roi, out_w, out_h, actual);
+    MismatchCounter mismatches;
+    for (int i = 0; i < CHANNELS * out_w * out_h; i++) mismatches.Check("patch", i, expected[i], actual[i], 0.0);
+    return mismatches.Count();
+}
+
+class K1RvvTest : public ::testing::TestWithParam<std::tuple<int, int, RoiCase>>
+{
+};
+
+TEST_P(K1RvvTest, MatchesScalar)
+{
+    const auto [out_w, out_h, roi_case] = GetParam();
+    const ref::K1Roi roi = MakeRoi(roi_case);
+    EXPECT_EQ(0, CountRvvDifferences<ImageType::GRAY>(FRAME_W, FRAME_H, out_w, out_h, roi));
+    EXPECT_EQ(0, CountRvvDifferences<ImageType::RGB>(FRAME_W, FRAME_H, out_w, out_h, roi));
+}
+
+INSTANTIATE_TEST_SUITE_P(OutputSizesAndRois, K1RvvTest,
+    ::testing::Combine(
+        ::testing::Values(1, 7, 16, 17, 70),
+        ::testing::Values(1, 29),
+        ::testing::Values(RoiCase::INSIDE, RoiCase::OVER_TOP_LEFT, RoiCase::OVER_BOTTOM_RIGHT,
+                          RoiCase::LARGER_THAN_FRAME)));
+
+// Very small frames, and a window that is completely outside the frame.
+TEST(K1RvvKnownValues, TinyFrames)
+{
+    for (int w = 1; w <= 3; w++)
+    {
+        EXPECT_EQ(0, CountRvvDifferences<ImageType::GRAY>(w, 2, 19, 5, { -1, -1, 5, 4 }));
+        EXPECT_EQ(0, CountRvvDifferences<ImageType::RGB>(w, 2, 19, 5, { -1, -1, 5, 4 }));
+        EXPECT_EQ(0, CountRvvDifferences<ImageType::RGB>(w, 2, 19, 5, { 20, 9, 5, 4 }));
+    }
+}
+#endif  // __riscv_vector

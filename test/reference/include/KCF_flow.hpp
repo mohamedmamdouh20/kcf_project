@@ -33,9 +33,26 @@ namespace ref
         float alpha;                 /* K4: truncation                                        */
         float scale_step;            /* size ratio between two scales; 1 = never change size  */
         float scale_weight;          /* a size change must win by this margin                 */
+        int   rvv;                   /* which kernels run their RVV version: KCF_RVV_ values added */
     } KcfParams;
 
-    constexpr KcfParams KCF_DEFAULT_PARAMS = { 2.5f, 0.6f, 1e-4f, 0.012f, 0.125f, K4_ALPHA, 1.05f, 0.95f };
+    /* One bit per kernel, for KcfParams::rvv. Without a vector unit (the Windows tests) it must
+       stay KCF_SCALAR. The FFT is always scalar. */
+    enum {
+        KCF_SCALAR = 0,
+        KCF_RVV_K1 = 1, KCF_RVV_K2 = 2, KCF_RVV_K3 = 4, KCF_RVV_K4 = 8, KCF_RVV_K5 = 16, KCF_RVV_K6 = 32,
+        KCF_RVV_ALL = 63
+    };
+
+    constexpr KcfParams KCF_DEFAULT_PARAMS = { 2.5f, 0.6f, 1e-4f, 0.012f, 0.125f, K4_ALPHA, 1.05f, 0.95f, KCF_SCALAR };
+
+    /* Where the time goes, for the benchmark. K5_FFT is the FFT of the 31 feature maps; K5_DETECT
+       and K5_TRAIN contain the FFTs that belong to the correlation itself. */
+    enum KcfStage { KCF_K1, KCF_K2, KCF_K3, KCF_K4, KCF_K5_FFT, KCF_K5_DETECT, KCF_K5_TRAIN, KCF_K6, KCF_STAGES };
+    const char *kcf_stage_name(int stage);
+
+    typedef struct { uint64_t cycles, instructions, calls; } KcfStageCount;
+    typedef struct { KcfStageCount stage[KCF_STAGES]; } KcfFlowStats;
 
     typedef struct { float x, y, w, h; } KcfBox;     /* top-left corner and size, frame pixels */
 
@@ -76,9 +93,10 @@ namespace ref
     void kcf_flow_init(KcfState &s, const Image<uint8_t, Type> &frame, KcfBox box,
                        const KcfParams &params = KCF_DEFAULT_PARAMS);
 
-    /* Every later frame: find the target, update the model, return the new box. */
+    /* Every later frame: find the target, update the model, return the new box.
+       stats: optional; the counts of every stage are added to it (RISC-V only). */
     template <ImageType Type>
-    KcfBox kcf_flow(KcfState &s, const Image<uint8_t, Type> &frame);
+    KcfBox kcf_flow(KcfState &s, const Image<uint8_t, Type> &frame, KcfFlowStats *stats = nullptr);
 
 }  // namespace ref
 

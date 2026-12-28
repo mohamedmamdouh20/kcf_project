@@ -111,11 +111,14 @@ build files. Pass them with `-D<VAR>=value` at configure time.
 | `RISCV_MARCH` | `rv64gcv_zba_zbb_zbc_zbs_zbkb_zbkc_zbkx_zknd_zkne_zknh_zkr_zksed_zksh_zkt` | RISC-V `-march` |
 
 
-## KCF kernels (scalar)
+## KCF kernels
 
-The six kernels of the KCF tracker, scalar versions only, in namespace `ref`
-(`test/reference/include/K*_scalar.hpp`, `test/reference/source/K*_scalar.cpp`).
-The RVV versions will go in `lib/` (namespace `vec`), as `image_Add` does.
+The six kernels of the KCF tracker, each in two versions with the same inputs and outputs:
+
+- **scalar**, namespace `ref`: `test/reference/include/K*_scalar.hpp` and `source/K*_scalar.cpp`
+- **RVV** (vector instructions), namespace `vec`: `lib/include/K*_rvv.hpp` and `source/K*_rvv.cpp`
+
+The RVV functions have the names below with `_rvv` in place of `_scalar`.
 
 | Kernel | Function | Method |
 |---|---|---|
@@ -125,6 +128,18 @@ The RVV versions will go in `lib/` (namespace `vec`), as `image_Add` does.
 | K4 | `k4_normalize_hann_scalar` | overlapping-block L2 normalization, 108 to 31 reduction, Hann window |
 | K5 | `k5_train_scalar`, `k5_detect_scalar` | multi-channel Gaussian kernel correlation, complex arithmetic |
 | K6 | `k6_peak_scalar` | argmax with parabolic sub-pixel interpolation |
+
+| Kernel | What the RVV version does | Compared with scalar |
+|---|---|---|
+| K1 | one indexed load reads both horizontal neighbours of a pixel | same bits |
+| K2 | the if / else of the 9 directions becomes masks and merges | same bits |
+| K3 | one vector = the same pixel position in neighbouring cells, so no two votes hit one address; upper and lower votes move as one 64-bit pair | relative error up to 1e-5 (other order of additions) |
+| K4 | each block norm is computed once instead of 4 times; 8 cells at a time | relative error up to 1e-6 |
+| K5 | complex arithmetic and `exp` on 16 values at a time; channel sums stay in registers | same bits, except the norm (1e-6) |
+| K6 | maximum by reduction, then the first place that holds it | same bits |
+
+The counts of values are for 128-bit vector registers. The code asks the processor for the length,
+so other lengths work without changes.
 
 `fft_scalar` is supporting code for K5, not one of the six. Feature maps are planar
 (one full plane per channel); `gray` and `RGB` input both work.
@@ -136,16 +151,19 @@ settings follow KCFcpp (HOG, 3 scales, template 96), with small differences: K1 
 round pixels, a standing target cannot drift from rounding noise, the box stays within 0.2 to 5
 times its first size, very long or flat boxes get a minimum patch side of 24 pixels, K6 also
 refines peaks on the edge of the map, and the larger size is not tried when the smaller one wins.
+`KcfParams::rvv` chooses the version of each kernel: `ref::KCF_SCALAR` (default),
+`ref::KCF_RVV_ALL`, or a sum such as `ref::KCF_RVV_K2 + ref::KCF_RVV_K5`. The FFT is always scalar.
 `KCF_flow_test.cpp` tests it on frames it draws itself, where the true box is known.
 
-Tests: `test/unit_test/source/K1_test.cpp` ... `K6_test.cpp` and `K5_fft_test.cpp`. Until the
-RVV versions exist, each kernel is compared with its definition, computed separately in the
-test.
+Tests: `test/unit_test/source/K1_test.cpp` ... `K6_test.cpp` and `K5_fft_test.cpp`. The scalar
+kernels are compared with their definition, computed separately in the test, and the RVV kernels
+with the scalar ones, including sizes that do not fill a whole vector.
 
 ### Running the KCF tests on Linux or WSL
 
-The commands are the same as for `Add`, only the test names are new. The KCF tests have so
-far been run only on Windows, not yet built for RISC-V.
+The commands are the same as for `Add`, only the test names are new. There are 727 tests:
+478 for the scalar kernels, 189 for the RVV kernels and 60 for `Add`. The scalar ones and `Add`
+pass on QEMU. The RVV kernels have not been built with the RISC-V compiler yet.
 
 **1. Put the project in a folder whose path has no spaces.** The run commands are not expected
 to work from a path with spaces. From WSL, for example:
@@ -188,8 +206,25 @@ A good run ends with `PASSED`. The output is also saved in `build/<dir>/<target>
 cmake --build build --target run_K6_test_gem5
 ```
 
-These runs are still correctness tests. There is no KCF benchmark yet, so they do not give
-speed results.
+These runs are still correctness tests; the benchmarks below measure the speed.
+
+### Measuring the speed on gem5
+
+Only gem5 numbers count; the counters on QEMU are not cycles. gem5 stops after 40 million
+instructions by default, too few for the tracker, so raise the limit once:
+
+```bash
+cmake -S . -B build -DGEM5_EXTRA_ARGS="--disable-difftest;--maxinsts=2000000000"
+```
+
+```bash
+cmake --build build --target run_K5_benchmark_gem5    # one kernel, scalar and RVV: K1 to K6
+cmake --build build --target run_KCF_benchmark_gem5   # the whole tracker, per kernel and total
+```
+
+Every benchmark ends with `Output is correct.` and uses real frames (`images/kcf_seq.hpp`: 3 frames
+of the "David" sequence, taken from the `working_example` project). The log is
+`build/benchmark/<target>.log`.
 
 ### Running the KCF tests on Windows
 

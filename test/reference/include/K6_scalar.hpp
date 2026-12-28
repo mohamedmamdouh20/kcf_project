@@ -17,6 +17,10 @@ namespace ref
        Multiply dx, dy by the cell size and the resize step to get frame pixels. */
     K6Peak k6_peak_scalar(const float *response, int rows, int cols);
 
+    /* Second half of K6: from the index of the maximum to a shift with a fraction. A handful of
+       operations, so the RVV version calls it too. */
+    K6Peak k6_refine_peak(const float *response, int rows, int cols, int best);
+
 }  // namespace ref
 
 #endif  // K6_SCALAR_H_

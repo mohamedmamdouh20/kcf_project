@@ -4,6 +4,9 @@
 
 #include "reference_cv.hpp"
 #include "kcf_test_utils.hpp"
+#ifdef __riscv_vector
+#include "K3_rvv.hpp"
+#endif
 
 // Expected value: the histogram computed the other way round. The kernel goes over the pixels
 // and gives votes to cells; here every cell collects the votes of all pixels, with the weight
@@ -85,3 +88,43 @@ TEST(K3KnownValues, OnePixelVotesForFourCells)
     for (int i = 0; i < ref::K3_BINS * 9; i++) total += hist[i];
     EXPECT_TRUE(total == 128.0f);                     // 64 signed + 64 unsigned, nothing elsewhere
 }
+
+#ifdef __riscv_vector
+// ---- RVV version ----
+// The votes are added in another order, so the comparison is relative: all votes are positive,
+// and an error of 1 in 100,000 of the bin is far below what the tracker can notice.
+class K3RvvTest : public ::testing::TestWithParam<std::tuple<int, int, bool>>
+{
+};
+
+TEST_P(K3RvvTest, MatchesScalar)
+{
+    const auto [w, h, same_bin] = GetParam();
+    static float   mag[MAX_W * MAX_H], hist[ref::K3_BINS * MAX_CELLS], rvv_hist[ref::K3_BINS * MAX_CELLS];
+    static float   work[ref::k3_work_size(MAX_W / 4, MAX_H / 4) + 1];
+    static uint8_t bin[MAX_W * MAX_H];
+
+    FillRandom(mag, w * h, 0.0f, 360.0f, 4);
+    PortableRandom random(5);
+    for (int i = 0; i < w * h; i++) bin[i] = same_bin ? 5 : (uint8_t)(random.Get() % 18);
+    const int values = ref::K3_BINS * (w / 4) * (h / 4);
+
+    ref::k3_histogram_scalar(mag, bin, w, h, hist, work);
+    for (int start = 0; start < 2; start++)          // scratch memory at both kinds of address
+    {
+        for (int i = 0; i < values; i++) rvv_hist[i] = -1.0f;
+        vec::k3_histogram_rvv(mag, bin, w, h, rvv_hist, work + start);
+        MismatchCounter mismatches;
+        for (int i = 0; i < values; i++) mismatches.Check("histogram", i, hist[i], rvv_hist[i], 1e-5 * hist[i]);
+        EXPECT_EQ(0, mismatches.Count());
+    }
+}
+
+// vl is 8 cells (32 pixels) with 128-bit registers. All pixels in one bin is the hardest case for
+// write conflicts: every vector writes to neighbouring addresses.
+INSTANTIATE_TEST_SUITE_P(Sizes, K3RvvTest,
+    ::testing::Combine(
+        ::testing::Values(4, 7, 12, 32, 36, 70),
+        ::testing::Values(4, 8, 27),
+        ::testing::Values(false, true)));
+#endif  // __riscv_vector

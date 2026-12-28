@@ -4,6 +4,9 @@
 
 #include "reference_cv.hpp"
 #include "kcf_test_utils.hpp"
+#ifdef __riscv_vector
+#include "K4_rvv.hpp"
+#endif
 
 // Expected value: the textbook version in three separate steps, in double precision: normalize to
 // 4 x 27 = 108 values, truncate, reduce to 31. The kernel does all of it in one pass.
@@ -94,3 +97,46 @@ TEST(K4KnownValues, HannWindowShape)
     EXPECT_TRUE(IsNear(1.0, hann[2 * 7 + 3], 1e-7));         // centre
     EXPECT_TRUE(IsNear(0.5, hann[1 * 7 + 3], 1e-7));         // half way down: 0.5 * 1
 }
+
+#ifdef __riscv_vector
+// ---- RVV version ----
+class K4RvvTest : public ::testing::TestWithParam<std::tuple<int, int, float>>
+{
+};
+
+TEST_P(K4RvvTest, MatchesScalar)
+{
+    const auto [grid_w, grid_h, alpha] = GetParam();
+    static float hist[ref::K3_BINS * MAX_GRID_W * MAX_GRID_H], hann[MAX_GRID_W * MAX_GRID_H], work[MAX_GRID_W * MAX_GRID_H];
+    static float out[ref::K4_FEATURES * MAX_GRID_W * MAX_GRID_H], rvv_out[ref::K4_FEATURES * MAX_GRID_W * MAX_GRID_H];
+
+    const int cells = grid_w * grid_h, values = ref::K4_FEATURES * (grid_w - 2) * (grid_h - 2);
+    FillRandom(hist, ref::K3_BINS * cells, 0.0f, 900.0f, 6);
+    for (int i = 0; i < cells; i += 5)
+        for (int b = 0; b < ref::K3_BINS; b++) hist[b * cells + i] = 0.0f;
+    FillRandom(hann, (grid_w - 2) * (grid_h - 2), 0.0f, 1.0f, 7);
+    for (int i = 0; i < values; i++) rvv_out[i] = -1.0f;
+
+    ref::k4_normalize_hann_scalar(hist, hann, grid_w, grid_h, alpha, out, work);
+    vec::k4_normalize_hann_rvv(hist, hann, grid_w, grid_h, alpha, rvv_out, work);
+
+    MismatchCounter mismatches;
+    for (int i = 0; i < values; i++) mismatches.Check("features", i, out[i], rvv_out[i], 1e-6 * out[i]);
+    EXPECT_EQ(0, mismatches.Count());
+}
+
+INSTANTIATE_TEST_SUITE_P(GridsAndThresholds, K4RvvTest,
+    ::testing::Combine(
+        ::testing::Values(3, 4, 9, 10, 11, 26, 35),      // the output is 2 cells narrower; vl is 8
+        ::testing::Values(3, 12),
+        ::testing::Values(0.2f, 1000.0f)));
+
+TEST(K4RvvKnownValues, EmptyImageGivesZeros)
+{
+    static float hist[ref::K3_BINS * 16], hann[4] = { 1, 1, 1, 1 }, out[ref::K4_FEATURES * 4], work[16];
+    vec::k4_normalize_hann_rvv(hist, hann, 4, 4, ref::K4_ALPHA, out, work);
+    int wrong = 0;
+    for (float v : out) if (!(v == 0.0f)) ++wrong;
+    EXPECT_EQ(0, wrong);
+}
+#endif  // __riscv_vector

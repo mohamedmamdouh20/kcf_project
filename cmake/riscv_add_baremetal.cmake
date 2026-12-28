@@ -147,13 +147,17 @@ function(riscv_add_gem5_run target)
   set(m5out "${CMAKE_CURRENT_BINARY_DIR}/${target}-m5out")
   set(log   "${CMAKE_CURRENT_BINARY_DIR}/${target}.log")
 
+  # GEM5_EXTRA_ARGS is a CMake list, written with ';'. In the shell command below a ';' would end
+  # the gem5 command, so put spaces there.
+  list(JOIN GEM5_EXTRA_ARGS " " gem5_extra_args_str)
+
   # gem5 writes raw UART output with no trailing-newline flush, so pipe
   # through tee to land results in a log file as well as the console. The
   # shell form is used so the pipe works; the bin path is attached to
   # --generic-rv-cpt with no embedded quotes.
   add_custom_target(run_${target}
     COMMAND /bin/sh -c
-      "${GEM5_BINARY} --remote-gdb-port=0 -d ${m5out} ${GEM5_CONFIG} --raw-cpt --generic-rv-cpt=${bin} ${GEM5_EXTRA_ARGS} 2>&1 | tee ${log}"
+      "${GEM5_BINARY} --remote-gdb-port=0 -d ${m5out} ${GEM5_CONFIG} --raw-cpt --generic-rv-cpt=${bin} ${gem5_extra_args_str} 2>&1 | tee ${log}"
     DEPENDS ${target}
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     COMMENT "Running ${target} on gem5 (output -> ${log})"

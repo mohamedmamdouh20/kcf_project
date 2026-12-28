@@ -13,7 +13,11 @@ ref::K6Peak ref::k6_peak_scalar(const float *response, int rows, int cols)
     int best = 0;
     for (int i = 1; i < rows * cols; i++)
         if (response[i] > response[best]) best = i;          /* strict: the first maximum stays */
+    return k6_refine_peak(response, rows, cols, best);
+}
 
+ref::K6Peak ref::k6_refine_peak(const float *response, int rows, int cols, int best)
+{
     const int   y = best / cols, x = best % cols;
     const float value = response[best];
 

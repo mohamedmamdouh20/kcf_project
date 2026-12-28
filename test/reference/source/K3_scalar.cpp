@@ -1,4 +1,5 @@
 #include "K3_scalar.hpp"
+#include "riscv_math.hpp"   // <cmath> is not available on bare metal
 
 /* Bilinear voting: a pixel votes for its own cell (HOME) and for the closest neighbour (NEXT).
    The weight falls linearly with the distance to the cell centre: 1 - distance / 4. The pixel
@@ -40,10 +41,10 @@ void ref::k3_histogram_scalar(const float *mag, const uint8_t *bin, int w, int h
                     const int   i    = row + gx * K3_CELL + px;
                     const float m    = mag[i];
                     float      *vote = work + bin[i] * plane + (gy + 1) * pad_w + (gx + 1);
-                    vote[0]       += m * w_home;
-                    vote[dx]      += m * w_side;
-                    vote[dy]      += m * w_vert;
-                    vote[dy + dx] += m * w_diag;
+                    vote[0]       = fmaf(m, w_home, vote[0]);
+                    vote[dx]      = fmaf(m, w_side, vote[dx]);
+                    vote[dy]      = fmaf(m, w_vert, vote[dy]);
+                    vote[dy + dx] = fmaf(m, w_diag, vote[dy + dx]);
                 }
             }
         }

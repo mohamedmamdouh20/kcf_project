@@ -16,7 +16,7 @@ void ref::k1_axis(int roi_start, int roi_len, int frame_len, int out_len, K1Axis
     for (int j = 0; j < out_len; j++)
     {
         /* + 0.5 and - 0.5 line up pixel centres, not pixel corners (as cv::resize does) */
-        const float pos  = ((float)j + 0.5f) * step - 0.5f;
+        const float pos  = fmaf((float)j + 0.5f, step, -0.5f);
         const float base = floorf(pos);
         axis.frac[j] = pos - base;
 

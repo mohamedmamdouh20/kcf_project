@@ -4,6 +4,9 @@
 
 #include "reference_cv.hpp"
 #include "kcf_test_utils.hpp"
+#ifdef __riscv_vector
+#include "K5_rvv.hpp"
+#endif
 
 // Expected value: every step in double precision. The whole correlation is compared with its
 // definition without any FFT: shift z, subtract, square, sum, exp.
@@ -236,3 +239,99 @@ TEST_P(K5StageTest, SecondTrainingBlendsIntoModel)
 
 INSTANTIATE_TEST_SUITE_P(Grids, K5StageTest,
     ::testing::Combine(::testing::Values(8, 11, 16), ::testing::Values(9, 14, 16)));
+
+#ifdef __riscv_vector
+// ---- RVV version: the same bits as the scalar one, except the norm ----
+class K5RvvStepTest : public ::testing::TestWithParam<int>
+{
+};
+
+TEST_P(K5RvvStepTest, MatchesScalar)
+{
+    const int n = GetParam(), channels = 3;
+    static float a[3 * MAX_LEN], b[3 * MAX_LEN], p[3 * MAX_LEN], q[3 * MAX_LEN];
+    static float re[3 * MAX_LEN], im[3 * MAX_LEN], rvv_re[3 * MAX_LEN], rvv_im[3 * MAX_LEN];
+    FillRandom(a, channels * n, -2.0f, 2.0f, 1);
+    FillRandom(b, channels * n, -2.0f, 2.0f, 2);
+    FillRandom(p, channels * n, 0.5f, 3.0f, 3);
+    FillRandom(q, channels * n, -2.0f, 2.0f, 4);
+    MismatchCounter mismatches;
+    const auto compare = [&](const char* what, int count) {
+        for (int i = 0; i < count; i++)
+        {
+            mismatches.Check(what, i, re[i], rvv_re[i], 0.0);
+            mismatches.Check(what, i, im[i], rvv_im[i], 0.0);
+        }
+    };
+
+    ref::k5_cross_spectrum(a, b, p, q, channels, n, re, im);
+    vec::k5_cross_spectrum_rvv(a, b, p, q, channels, n, rvv_re, rvv_im);
+    compare("cross spectrum", n);
+
+    ref::k5_complex_multiply(a, b, p, q, n, re, im);
+    vec::k5_complex_multiply_rvv(a, b, p, q, n, rvv_re, rvv_im);
+    compare("multiply", n);
+
+    ref::k5_complex_divide(a, b, p, q, 0.25f, n, re, im);
+    vec::k5_complex_divide_rvv(a, b, p, q, 0.25f, n, rvv_re, rvv_im);
+    compare("divide", n);
+
+    // The factors reach every case of exp: 1 (distance 0), normal values, and 0 (below K5_EXP_MIN).
+    ref::k5_gaussian(a, n, 1.0f, 2.0f, 0.75f, re);
+    vec::k5_gaussian_rvv(a, n, 1.0f, 2.0f, 0.75f, rvv_re);
+    ref::k5_gaussian(a, n, 1.0f, 2.0f, 40.0f, im);
+    vec::k5_gaussian_rvv(a, n, 1.0f, 2.0f, 40.0f, rvv_im);
+    compare("gaussian", n);
+
+    for (int i = 0; i < n; i++) { re[i] = rvv_re[i] = p[i]; im[i] = rvv_im[i] = q[i]; }
+    ref::k5_blend(re, a, n, 0.012f);
+    vec::k5_blend_rvv(rvv_re, a, n, 0.012f);
+    compare("blend", n);
+
+    const float norm = ref::k5_norm(a, b, channels, n);
+    mismatches.Check("norm", 0, norm, vec::k5_norm_rvv(a, b, channels, n), 1e-6 * norm);
+    EXPECT_EQ(0, mismatches.Count());
+}
+
+INSTANTIATE_TEST_SUITE_P(Lengths, K5RvvStepTest,
+    ::testing::Values(1, 3, 15, 16, 17, 31, 32, 33, 129));
+
+class K5RvvStageTest : public ::testing::TestWithParam<std::tuple<int, int>>
+{
+};
+
+// Train twice and detect once with each version, starting from the same patches.
+TEST_P(K5RvvStageTest, MatchesScalar)
+{
+    const auto [rows, cols] = GetParam();
+    const int n = rows * cols;
+    static float rvv_xr[CHANNELS * MAX_CELLS], rvv_xi[CHANNELS * MAX_CELLS], rvv_response[MAX_CELLS];
+    FillRandom(x_map, CHANNELS * n, 0.0f, 1.0f, 8);
+    FillRandom(z_map, CHANNELS * n, 0.0f, 1.0f, 9);
+
+    MismatchCounter mismatches;
+    ref::K5Model model = MakeModel(rows, cols, 0.1f);
+    ref::k5_spectra(x_map, CHANNELS, rows, cols, xr, xi);
+    vec::k5_spectra_rvv(x_map, CHANNELS, rows, cols, rvv_xr, rvv_xi);
+    for (int i = 0; i < CHANNELS * n; i++)
+    {
+        mismatches.Check("spectra re", i, xr[i], rvv_xr[i], 0.0);
+        mismatches.Check("spectra im", i, xi[i], rvv_xi[i], 0.0);
+    }
+    ref::k5_spectra(z_map, CHANNELS, rows, cols, zr, zi);
+
+    ref::k5_train_scalar(model, xr, xi, true, work);
+    ref::k5_train_scalar(model, zr, zi, false, work);
+    ref::k5_detect_scalar(model, zr, zi, response, work);
+
+    vec::k5_train_rvv(model, xr, xi, true, work);        // first = true: replaces the whole model
+    vec::k5_train_rvv(model, zr, zi, false, work);
+    vec::k5_detect_rvv(model, zr, zi, rvv_response, work);
+
+    for (int i = 0; i < n; i++) mismatches.Check("response", i, response[i], rvv_response[i], 1e-4);
+    EXPECT_EQ(0, mismatches.Count());
+}
+
+INSTANTIATE_TEST_SUITE_P(Sizes, K5RvvStageTest,
+    ::testing::Combine(::testing::Values(6, 16), ::testing::Values(5, 12, 16)));
+#endif  // __riscv_vector

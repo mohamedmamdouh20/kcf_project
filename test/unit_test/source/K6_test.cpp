@@ -4,6 +4,9 @@
 
 #include "reference_cv.hpp"
 #include "kcf_test_utils.hpp"
+#ifdef __riscv_vector
+#include "K6_rvv.hpp"
+#endif
 
 // Expected value: known in advance. The response map is built from a parabola whose top is put at
 // a chosen place between two cells, so the right answer is that place.
@@ -78,3 +81,34 @@ TEST(K6KnownValues, NegativeResponses)
     EXPECT_TRUE(peak.dy == 3.0f);
     EXPECT_TRUE(peak.value == -1.0f);
 }
+
+#ifdef __riscv_vector
+// ---- RVV version: the same bits as the scalar one ----
+class K6RvvTest : public ::testing::TestWithParam<std::tuple<int, int>>
+{
+};
+
+TEST_P(K6RvvTest, MatchesScalar)
+{
+    const auto [rows, cols] = GetParam();
+    const int n = rows * cols;
+    int different = 0;
+    for (int at = 0; at < n; at++)                       // the maximum at every position
+        for (int second = 0; second < 2; second++)       // and once more with an equal one later
+        {
+            FillRandom(response, n, -1.0f, 0.5f, (unsigned int)at);
+            response[at] = 0.75f;
+            if (second) response[at + (n - 1 - at) / 2] = 0.75f;
+            const ref::K6Peak a = ref::k6_peak_scalar(response, rows, cols);
+            const ref::K6Peak b = vec::k6_peak_rvv(response, rows, cols);
+            if (a.dx != b.dx || a.dy != b.dy || a.value != b.value) ++different;
+        }
+    for (int i = 0; i < n; i++) response[i] = -2.0f;     // flat and negative
+    const ref::K6Peak flat = vec::k6_peak_rvv(response, rows, cols);
+    if (flat.dx != 0.0f || flat.dy != 0.0f || flat.value != -2.0f) ++different;
+    EXPECT_EQ(0, different);
+}
+
+INSTANTIATE_TEST_SUITE_P(Sizes, K6RvvTest,
+    ::testing::Combine(::testing::Values(3, 8, 23), ::testing::Values(3, 11, 16, 35)));
+#endif  // __riscv_vector

@@ -5,6 +5,7 @@
  *   part 2: how many cycles the instructions used by K1 and K3 take.
  */
 #include "kcf_benchmark.hpp"
+#include "riscv_math.hpp"      // fmaf, floorf
 #include <cstddef>
 #include <riscv_vector.h>
 

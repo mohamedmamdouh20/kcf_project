@@ -41,59 +41,67 @@ void axis_rvv(int roi_start, int roi_len, int frame_len, int out_len, ref::K1Axi
     }
 }
 
-/* Where to read the two neighbours of every output column with ONE load: they are next to each
-   other in the frame, except at a border, where both are the same pixel. There, read a real pair
-   anyway and choose the weight that picks the right one: 0 = the first, 1 = the second. */
-struct ColumnPairs
+/* Picking the neighbours of every output column out of a frame row.
+
+   An indexed load would do it, but it handles one element at a time in the processor and was
+   slower than the scalar code on XiangShan gem5. Instead: load a short piece of the row with one
+   normal load, and pick the bytes with vrgather, which reorders bytes INSIDE a register.
+
+   The output columns are split into blocks. All the frame pixels of a block fit in one vector
+   register (16 bytes with 128-bit registers), and a block has at most as many columns as two
+   registers hold floats (e32m2: 8). Resizing 162 to 80 pixels gives blocks of about 7 columns.
+   The split is the same for every row, so it is made once. */
+struct ColumnBlocks
 {
-    uint16_t offset[ref::K1_MAX_T];              /* bytes from the start of the frame row */
-    float    frac[ref::K1_MAX_T];
+    int     count;                               /* number of blocks                            */
+    int     first[ref::K1_MAX_T];                /* first output column of the block            */
+    int     columns[ref::K1_MAX_T];              /* output columns in the block                 */
+    int     start[ref::K1_MAX_T];                /* where its bytes start in the frame row      */
+    int     bytes[ref::K1_MAX_T];                /* how many to load; never past the last pixel */
+    uint8_t left[ref::K1_MAX_T];                 /* per output column: position of the left and */
+    uint8_t right[ref::K1_MAX_T];                /* right neighbour, counted from start         */
 };
 
-void column_pairs(const ref::K1Axis &axis, int frame_w, int channels, int out_w, ColumnPairs &pairs)
+void split_columns(const ref::K1Axis &axis, int channels, int out_w, ColumnBlocks &blocks)
 {
-    for (int j = 0; j < out_w; )
+    const int most_columns = (int)__riscv_vsetvlmax_e32m2();
+    const int register_bytes = (int)__riscv_vsetvlmax_e8m1();
+    const int most_bytes = register_bytes < 256 ? register_bytes : 256;     /* positions are bytes */
+
+    blocks.count = 0;
+    for (int x = 0; x < out_w; )
     {
-        const size_t vl = __riscv_vsetvl_e32m4(out_w - j);
-        const vint32m4_t i0 = __riscv_vle32_v_i32m4(axis.i0 + j, vl);
-        const vint32m4_t i1 = __riscv_vle32_v_i32m4(axis.i1 + j, vl);
-        vfloat32m4_t frac = __riscv_vle32_v_f32m4(axis.frac + j, vl);
-
-        const vbool8_t same = __riscv_vmseq_vv_i32m4_b8(i0, i1, vl);
-        const vbool8_t last = __riscv_vmsgt_vx_i32m4_b8(i0, frame_w - 2, vl);   /* last column of the frame */
-        frac = __riscv_vfmerge_vfm_f32m4(frac, 0.0f, same, vl);
-        frac = __riscv_vfmerge_vfm_f32m4(frac, 1.0f, last, vl);
-        const vint32m4_t first = __riscv_vmul_vx_i32m4(__riscv_vmin_vx_i32m4(i0, frame_w - 2, vl), channels, vl);
-
-        __riscv_vse16_v_u16m2(pairs.offset + j,
-                              __riscv_vncvt_x_x_w_u16m2(__riscv_vreinterpret_v_i32m4_u32m4(first), vl), vl);
-        __riscv_vse32_v_f32m4(pairs.frac + j, frac, vl);
-        j += (int)vl;
+        const int b = blocks.count++;
+        const int start = axis.i0[x] * channels;
+        int n = 0;
+        while (n < most_columns && x + n < out_w && axis.i1[x + n] * channels - start < most_bytes)
+        {
+            blocks.left[x + n]  = (uint8_t)(axis.i0[x + n] * channels - start);
+            blocks.right[x + n] = (uint8_t)(axis.i1[x + n] * channels - start);
+            n++;
+        }
+        blocks.first[b]   = x;
+        blocks.columns[b] = n;                   /* at least 1: two neighbours always fit */
+        blocks.start[b]   = start;
+        blocks.bytes[b]   = blocks.right[x + n - 1] + 1;
+        x += n;
     }
 }
 
-/* a + f * (b - a) for the left and right neighbours of vl columns, all in one frame row.
-   vluxei16 is an indexed load ("gather"): every element has its own address, row + offset.
-     GRAY  the pair is 2 bytes: load 16 bits, the low byte is left, the high byte is right.
-     RGB   one channel of the pair is 3 bytes apart: load 32 bits, the lowest byte is left and
-           the highest is right; the two other channels in between are ignored. */
-template <int CHANNELS>
-inline vfloat32m4_t blend_columns(const uint8_t *row, vuint16m2_t offset, vfloat32m4_t frac, size_t vl)
+/* left + f * (right - left) for the vl columns of one block, all in one frame row.
+   The bytes grow to 16 bits and then to floats, so the group grows from half a register (mf2)
+   to one (m1) to two (m2); the number of elements stays the same. */
+inline vfloat32m2_t blend_columns(const uint8_t *from, int bytes, vuint8m1_t left_at, vuint8m1_t right_at,
+                                  vfloat32m2_t f, size_t vl)
 {
-    vfloat32m4_t left, right;
-    if constexpr (CHANNELS == 1)
-    {
-        const vuint16m2_t pair = __riscv_vluxei16_v_u16m2((const uint16_t *)row, offset, vl);
-        left  = __riscv_vfwcvt_f_xu_v_f32m4(__riscv_vand_vx_u16m2(pair, 0xFF, vl), vl);
-        right = __riscv_vfwcvt_f_xu_v_f32m4(__riscv_vsrl_vx_u16m2(pair, 8, vl), vl);
-    }
-    else
-    {
-        const vuint32m4_t pair = __riscv_vluxei16_v_u32m4((const uint32_t *)row, offset, vl);
-        left  = __riscv_vfcvt_f_xu_v_f32m4(__riscv_vand_vx_u32m4(pair, 0xFF, vl), vl);
-        right = __riscv_vfcvt_f_xu_v_f32m4(__riscv_vsrl_vx_u32m4(pair, 24, vl), vl);
-    }
-    return __riscv_vfmacc_vv_f32m4(left, frac, __riscv_vfsub_vv_f32m4(right, left, vl), vl);
+    const vuint8m1_t  piece = __riscv_vle8_v_u8m1(from, (size_t)bytes);
+    const vuint8mf2_t left  = __riscv_vlmul_trunc_v_u8m1_u8mf2(__riscv_vrgather_vv_u8m1(piece, left_at, vl));
+    const vuint8mf2_t right = __riscv_vlmul_trunc_v_u8m1_u8mf2(__riscv_vrgather_vv_u8m1(piece, right_at, vl));
+
+    /* right - left is exact in 16 bits, with its sign */
+    const vint16m1_t   rise = __riscv_vreinterpret_v_u16m1_i16m1(__riscv_vwsubu_vv_u16m1(right, left, vl));
+    const vfloat32m2_t base = __riscv_vfwcvt_f_xu_v_f32m2(__riscv_vzext_vf2_u16m1(left, vl), vl);
+    return __riscv_vfmacc_vv_f32m2(base, f, __riscv_vfwcvt_f_x_v_f32m2(rise, vl), vl);
 }
 }  // namespace
 
@@ -103,19 +111,12 @@ void vec::k1_resize_rvv(const Image<uint8_t, Type>& in, ref::K1Roi roi, int out_
     assert(roi.w > 0 && roi.h > 0);
     assert(out_w > 0 && out_w <= ref::K1_MAX_T && out_h > 0 && out_h <= ref::K1_MAX_T);
     constexpr int CHANNELS = (Type == ImageType::GRAY) ? 1 : 3;
-    assert(in.Width() * CHANNELS <= 65536);
-
-    if (in.Width() < 2)                          /* no pair of columns to load */
-    {
-        ref::k1_resize_scalar(in, roi, out_w, out_h, out);
-        return;
-    }
 
     ref::K1Axis cols, rows;
     axis_rvv(roi.x, roi.w, in.Width(), out_w, cols);
     axis_rvv(roi.y, roi.h, in.Height(), out_h, rows);
-    ColumnPairs pairs;
-    column_pairs(cols, in.Width(), CHANNELS, out_w, pairs);
+    ColumnBlocks blocks;
+    split_columns(cols, CHANNELS, out_w, blocks);
 
     for (int c = 0; c < CHANNELS; c++)
     {
@@ -126,17 +127,18 @@ void vec::k1_resize_rvv(const Image<uint8_t, Type>& in, ref::K1Roi roi, int out_
             const uint8_t *bot_row = in.GetPtr(0, rows.i1[y]) + c;
             const float    fy      = rows.frac[y];
 
-            /* e32m4 for the floats goes with e16m2 for the offsets: the same number of elements */
-            for (int x = 0; x < out_w; )
+            for (int b = 0; b < blocks.count; b++)
             {
-                const size_t vl = __riscv_vsetvl_e32m4(out_w - x);
-                const vuint16m2_t  offset = __riscv_vle16_v_u16m2(pairs.offset + x, vl);
-                const vfloat32m4_t fx     = __riscv_vle32_v_f32m4(pairs.frac + x, vl);
-                const vfloat32m4_t top = blend_columns<CHANNELS>(top_row, offset, fx, vl);
-                const vfloat32m4_t bot = blend_columns<CHANNELS>(bot_row, offset, fx, vl);
-                const vfloat32m4_t v = __riscv_vfmacc_vf_f32m4(top, fy, __riscv_vfsub_vv_f32m4(bot, top, vl), vl);
-                __riscv_vse32_v_f32m4(plane + y * out_w + x, v, vl);
-                x += (int)vl;
+                const int    x  = blocks.first[b];
+                const size_t vl = blocks.columns[b];         /* floats in e32m2 */
+                const vuint8m1_t   left  = __riscv_vle8_v_u8m1(blocks.left + x, vl);
+                const vuint8m1_t   right = __riscv_vle8_v_u8m1(blocks.right + x, vl);
+                const vfloat32m2_t fx    = __riscv_vle32_v_f32m2(cols.frac + x, vl);
+
+                const vfloat32m2_t top = blend_columns(top_row + blocks.start[b], blocks.bytes[b], left, right, fx, vl);
+                const vfloat32m2_t bot = blend_columns(bot_row + blocks.start[b], blocks.bytes[b], left, right, fx, vl);
+                const vfloat32m2_t v = __riscv_vfmacc_vf_f32m2(top, fy, __riscv_vfsub_vv_f32m2(bot, top, vl), vl);
+                __riscv_vse32_v_f32m2(plane + y * out_w + x, v, vl);
             }
         }
     }

@@ -4,8 +4,7 @@
 #include "K1_scalar.hpp"   // K1Roi, K1_MAX_T
 
 /* K1, RVV version: bilinear resize with replicate border.
-   Same inputs and outputs as ref::k1_resize_scalar, and the same bits.
-   Extra limit: a frame row is at most 65536 bytes (the pixel offsets are 16-bit numbers). */
+   Same inputs and outputs as ref::k1_resize_scalar, and the same bits. */
 namespace vec
 {
     template <ImageType Type>

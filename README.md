@@ -131,9 +131,9 @@ The RVV functions have the names below with `_rvv` in place of `_scalar`.
 
 | Kernel | What the RVV version does | Compared with scalar |
 |---|---|---|
-| K1 | one indexed load reads both horizontal neighbours of a pixel | same bits |
+| K1 | one normal load per piece of a row, then `vrgather` picks the left and right neighbours inside the register | same bits |
 | K2 | the if / else of the 9 directions becomes masks and merges | same bits |
-| K3 | one vector = the same pixel position in neighbouring cells, so no two votes hit one address; upper and lower votes move as one 64-bit pair | relative error up to 1e-5 (other order of additions) |
+| K3 | one vector = the left and right vote of one pixel, which are next to each other in memory; no indexed loads or stores | relative error up to 1e-5 (other order of additions) |
 | K4 | each block norm is computed once instead of 4 times; 8 cells at a time | relative error up to 1e-6 |
 | K5 | complex arithmetic and `exp` on 16 values at a time; channel sums stay in registers | same bits, except the norm (1e-6) |
 | K6 | maximum by reduction, then the first place that holds it | same bits |
@@ -163,7 +163,7 @@ with the scalar ones, including sizes that do not fill a whole vector.
 
 The commands are the same as for `Add`, only the test names are new. There are 727 tests:
 478 for the scalar kernels, 189 for the RVV kernels and 60 for `Add`. The scalar ones and `Add`
-pass on QEMU. The RVV kernels have not been built with the RISC-V compiler yet.
+pass on QEMU. The full set with the RVV kernels has not been confirmed on QEMU yet.
 
 **1. Put the project in a folder whose path has no spaces.** The run commands are not expected
 to work from a path with spaces. From WSL, for example:
@@ -214,7 +214,9 @@ Only gem5 numbers count; the counters on QEMU are not cycles. gem5 stops after 4
 instructions by default, too few for the tracker, so raise the limit once:
 
 ```bash
-cmake -S . -B build -DGEM5_EXTRA_ARGS="--disable-difftest;--maxinsts=2000000000"
+cmake --fresh -S . -B build \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/riscv64_xs_toolchain.cmake \
+  -DGEM5_EXTRA_ARGS="--disable-difftest;--maxinsts=2000000000"
 ```
 
 ```bash

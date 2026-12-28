@@ -120,8 +120,8 @@ TEST_P(K3RvvTest, MatchesScalar)
     }
 }
 
-// vl is 8 cells (32 pixels) with 128-bit registers. All pixels in one bin is the hardest case for
-// write conflicts: every vector writes to neighbouring addresses.
+// Rows of cells are finished 16 cells (64 pixels) at a time with 128-bit registers. All pixels in one
+// bin is the hardest case for the votes: neighbouring cells then write to the same addresses.
 INSTANTIATE_TEST_SUITE_P(Sizes, K3RvvTest,
     ::testing::Combine(
         ::testing::Values(4, 7, 12, 32, 36, 70),

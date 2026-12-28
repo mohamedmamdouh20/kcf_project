@@ -5,7 +5,7 @@
 
 /* K3, RVV version: orientation histograms with bilinear voting.
    Same inputs, outputs, scratch size and limits as ref::k3_histogram_scalar. The votes are added
-   in another order, so the last bits can differ. Extra limit: w <= 1024. */
+   in another order, so the last bits can differ. */
 namespace vec
 {
     void k3_histogram_rvv(const float *mag, const uint8_t *bin, int w, int h, float *hist, float *work);

@@ -140,11 +140,65 @@ refines peaks on the edge of the map, and the larger size is not tried when the 
 
 Tests: `test/unit_test/source/K1_test.cpp` ... `K6_test.cpp` and `K5_fft_test.cpp`. Until the
 RVV versions exist, each kernel is compared with its definition, computed separately in the
-test. Run one kernel with `run_K1_test_qemu` or `run_K1_test_gem5`, all with
-`run_unit_tests_qemu`.
+test.
 
-The scalar tests also run on Windows with Visual Studio, without any RISC-V tools:
-`scripts\run_tests_windows.bat`.
+### Running the KCF tests on Linux or WSL
+
+The commands are the same as for `Add`, only the test names are new. The KCF tests have so
+far been run only on Windows, not yet built for RISC-V.
+
+**1. Put the project in a folder whose path has no spaces.** The run commands are not expected
+to work from a path with spaces. From WSL, for example:
+
+```bash
+mkdir -p ~/kcf_add_example
+cp -ru "/mnt/f/si_vision/final project repo/author repo/KCFcpp/add_example/RVV_Vision_Kernel-main/." ~/kcf_add_example/
+cd ~/kcf_add_example
+```
+
+Change the first path if your copy is somewhere else. The Linux copy does not update by
+itself: after changing the Windows files, repeat all three steps.
+
+**2. Build:**
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/riscv64_xs_toolchain.cmake \
+  -DNEXUS_AM_HOME=$HOME/nexus-am -DGEM5_HOME=$HOME/GEM5
+cmake --build build -j8
+```
+
+Change the two `$HOME` paths if nexus-am or GEM5 is elsewhere. nexus-am, a built GEM5 and
+QEMU must all be installed, even to run only on QEMU.
+
+**3. Run on QEMU** (checks that the results are correct):
+
+```bash
+cmake --build build --target run_unit_tests_qemu      # every test, Add included
+cmake --build build --target run_K1_test_qemu         # one kernel: K1 to K6
+cmake --build build --target run_K5_fft_test_qemu     # the FFT used by K5
+cmake --build build --target run_KCF_flow_test_qemu   # the whole tracker
+```
+
+A good run ends with `PASSED`. The output is also saved in `build/<dir>/<target>.log`.
+
+**4. Run on gem5** (much slower): use the same names ending in `_gem5`, for example
+
+```bash
+cmake --build build --target run_K6_test_gem5
+```
+
+These runs are still correctness tests. There is no KCF benchmark yet, so they do not give
+speed results.
+
+### Running the KCF tests on Windows
+
+The scalar tests also run with Visual Studio, without any RISC-V tools. From the project
+folder:
+
+```bat
+scripts\run_tests_windows.bat
+```
 
 ## How it works
 

@@ -41,7 +41,9 @@ namespace ref
     enum {
         KCF_SCALAR = 0,
         KCF_RVV_K1 = 1, KCF_RVV_K2 = 2, KCF_RVV_K3 = 4, KCF_RVV_K4 = 8, KCF_RVV_K5 = 16, KCF_RVV_K6 = 32,
-        KCF_RVV_ALL = 63
+        KCF_RVV_ALL = 63,
+        /* On XiangShan gem5 the scalar K1 and K3 are faster than the RVV ones. */
+        KCF_RVV_FASTEST = KCF_RVV_K2 + KCF_RVV_K4 + KCF_RVV_K5 + KCF_RVV_K6
     };
 
     constexpr KcfParams KCF_DEFAULT_PARAMS = { 2.5f, 0.6f, 1e-4f, 0.012f, 0.125f, K4_ALPHA, 1.05f, 0.95f, KCF_SCALAR };

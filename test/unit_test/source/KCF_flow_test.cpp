@@ -226,5 +226,6 @@ TEST_P(KcfFlowRvvTest, SameBoxesAsScalar)
 
 INSTANTIATE_TEST_SUITE_P(Kernels, KcfFlowRvvTest,
     ::testing::Values((int)ref::KCF_RVV_K1, (int)ref::KCF_RVV_K2, (int)ref::KCF_RVV_K3, (int)ref::KCF_RVV_K4,
-                      (int)ref::KCF_RVV_K5, (int)ref::KCF_RVV_K6, (int)ref::KCF_RVV_ALL));
+                      (int)ref::KCF_RVV_K5, (int)ref::KCF_RVV_K6, (int)ref::KCF_RVV_ALL,
+                      (int)ref::KCF_RVV_FASTEST));
 #endif  // __riscv_vector

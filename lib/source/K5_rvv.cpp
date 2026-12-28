@@ -85,30 +85,30 @@ void vec::k5_cross_spectrum_rvv(const float *xr, const float *xi, const float *z
 
 float vec::k5_norm_rvv(const float *xr, const float *xi, int channels, int n)
 {
-    /* One running sum per lane, added together at the end. That is another order than in the
-       scalar version, so the last bits can differ. */
+    /* One running sum per lane (vector element), added together at the end. That is another order
+       than in the scalar version, so the last bits can differ.
+       The lanes are added by scalar code. RVV has an instruction for it (vfredusum), but the
+       version that used it, with a tail-undisturbed last round, was right on QEMU and wrong on our
+       XiangShan gem5. It runs once per norm, so little time is lost. */
+    constexpr int MAX_LANES = 256;                               /* registers up to 1024 bits */
     const int    total = channels * n;
-    const size_t full  = __riscv_vsetvlmax_e32m8();
-    vfloat32m8_t sums  = __riscv_vfmv_v_f_f32m8(0.0f, full);
+    const size_t lanes = __riscv_vsetvl_e32m8(MAX_LANES);
+    float        part[MAX_LANES];
+
+    vfloat32m8_t sums = __riscv_vfmv_v_f_f32m8(0.0f, lanes);
     int i = 0;
-    for (; i + (int)full <= total; i += (int)full)
+    for (; i + (int)lanes <= total; i += (int)lanes)
     {
-        const vfloat32m8_t re = __riscv_vle32_v_f32m8(xr + i, full);
-        const vfloat32m8_t im = __riscv_vle32_v_f32m8(xi + i, full);
-        sums = __riscv_vfmacc_vv_f32m8(sums, re, re, full);
-        sums = __riscv_vfmacc_vv_f32m8(sums, im, im, full);
+        const vfloat32m8_t re = __riscv_vle32_v_f32m8(xr + i, lanes);
+        const vfloat32m8_t im = __riscv_vle32_v_f32m8(xi + i, lanes);
+        sums = __riscv_vfmacc_vv_f32m8(sums, re, re, lanes);
+        sums = __riscv_vfmacc_vv_f32m8(sums, im, im, lanes);
     }
-    if (i < total)
-    {
-        /* _tu (tail undisturbed): in this short round, keep the sums of the unused lanes */
-        const size_t vl = __riscv_vsetvl_e32m8(total - i);
-        const vfloat32m8_t re = __riscv_vle32_v_f32m8(xr + i, vl);
-        const vfloat32m8_t im = __riscv_vle32_v_f32m8(xi + i, vl);
-        sums = __riscv_vfmacc_vv_f32m8_tu(sums, re, re, vl);
-        sums = __riscv_vfmacc_vv_f32m8_tu(sums, im, im, vl);
-    }
-    const vfloat32m1_t zero = __riscv_vfmv_s_f_f32m1(0.0f, 1);
-    const float sum = __riscv_vfmv_f_s_f32m1_f32(__riscv_vfredusum_vs_f32m8_f32m1(sums, zero, full));
+    __riscv_vse32_v_f32m8(part, sums, lanes);
+
+    float sum = 0.0f;
+    for (int lane = 0; lane < (int)lanes; lane++) sum += part[lane];
+    for (; i < total; i++) sum += xr[i] * xr[i] + xi[i] * xi[i];  /* the rest, less than one vector */
     return sum / (float)n;
 }
 

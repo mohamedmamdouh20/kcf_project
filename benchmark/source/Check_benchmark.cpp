@@ -165,6 +165,31 @@ static void CheckInstructions()
     Report("vfwcvt.f.xu", wrong, 8);
 }
 
+// The steps of the K5 norm that were wrong on gem5: adding all lanes, and a tail-undisturbed round.
+static void CheckNormSteps()
+{
+    enum { N = 256 };
+    static float value[N], lanes[N];
+    const int full = (int)__riscv_vsetvl_e32m8(N), half = full / 2;
+    float expected = 0.0f;
+    for (int i = 0; i < full; i++) { value[i] = (float)(i + 1); expected += value[i]; }
+
+    const vfloat32m8_t v    = __riscv_vle32_v_f32m8(value, full);
+    const vfloat32m1_t zero = __riscv_vfmv_s_f_f32m1(0.0f, 1);
+    printf("vfredusum m8: %f, expected %f\n",
+           __riscv_vfmv_f_s_f32m1_f32(__riscv_vfredusum_vs_f32m8_f32m1(v, zero, full)), expected);
+    printf("vfredosum m8: %f, expected %f\n",
+           __riscv_vfmv_f_s_f32m1_f32(__riscv_vfredosum_vs_f32m8_f32m1(v, zero, full)), expected);
+
+    // The first half becomes v + v * v, the second half must stay v.
+    __riscv_vse32_v_f32m8(lanes, __riscv_vfmacc_vv_f32m8_tu(v, v, v, half), full);
+    int wrong_first = 0, wrong_rest = 0;
+    for (int i = 0; i < half; i++) wrong_first += lanes[i] != value[i] + value[i] * value[i];
+    for (int i = half; i < full; i++) wrong_rest += lanes[i] != value[i];
+    Report("vfmacc tail undisturbed, changed lanes", wrong_first, half);
+    Report("vfmacc tail undisturbed, kept lanes", wrong_rest, full - half);
+}
+
 // ---- part 2 -------------------------------------------------------------------------------
 
 alignas(64) static uint8_t memory[8192];
@@ -249,6 +274,7 @@ int main()
     CheckAxis("rows", roi.h, h);
     CheckBlend();
     CheckInstructions();
+    CheckNormSteps();
     ref::k1_resize_scalar(frame, roi, w, h, out_scalar);
     vec::k1_resize_rvv(frame, roi, w, h, out_rvv);
     printf("-- whole kernel\n");

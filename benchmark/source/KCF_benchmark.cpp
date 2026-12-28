@@ -1,6 +1,8 @@
 /*
- * The whole tracker on real frames, first with the scalar kernels, then with the RVV ones:
- * cycles and instructions per stage, the total, and the speedup.
+ * The whole tracker on real frames, first with the scalar kernels, then with the fastest version
+ * of each: RVV for K2, K4, K5 and K6, scalar for K1 and K3 (their speedup is about 1 here; the
+ * RVV versions are measured in K1_benchmark and K3_benchmark).
+ * Prints cycles and instructions per stage, the total, and the speedup.
  *
  * Frame 1 only trains and is not timed. Frames 2 and 3 run the full tracker, with the scale
  * search. The FFT is scalar in both runs.
@@ -56,7 +58,7 @@ int main()
 
     Image<uint8_t> frame(kcf_seq_width, kcf_seq_height);
     Track(frame, ref::KCF_SCALAR, scalar_run);
-    Track(frame, ref::KCF_RVV_ALL, rvv_run);
+    Track(frame, ref::KCF_RVV_FASTEST, rvv_run);
 
     for (int k = 0; k < ref::KCF_STAGES; k++)
     {

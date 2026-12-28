@@ -140,8 +140,9 @@ The RVV functions have the names below with `_rvv` in place of `_scalar`.
 
 **Speed rules, from measurements on gem5** (`Check_benchmark`): one `vsetvl` costs about 14 cycles, so
 the main loops set the vector length once and never change the element size (`rvv_loop.hpp`).
-Indexed and strided loads are slow (28 cycles for 8 floats). `vfwcvt` is avoided, because K1 gave
-wrong numbers on our gem5 with it, although the same code was right on QEMU.
+Indexed and strided loads are slow (28 cycles for 8 floats). `vfwcvt.f.xu.v` gives wrong numbers on our
+gem5 (8 of 8 in `Check_benchmark`), so K1 does not use it. The K5 norm was wrong there with
+`vfredusum` and a tail-undisturbed round, so it uses neither. On QEMU all of these are right.
 
 The counts of values are for 128-bit vector registers. The code asks the processor for the length,
 so other lengths work without changes.
@@ -157,7 +158,8 @@ round pixels, a standing target cannot drift from rounding noise, the box stays 
 times its first size, very long or flat boxes get a minimum patch side of 24 pixels, K6 also
 refines peaks on the edge of the map, and the larger size is not tried when the smaller one wins.
 `KcfParams::rvv` chooses the version of each kernel: `ref::KCF_SCALAR` (default),
-`ref::KCF_RVV_ALL`, or a sum such as `ref::KCF_RVV_K2 + ref::KCF_RVV_K5`. The FFT is always scalar.
+`ref::KCF_RVV_ALL`, `ref::KCF_RVV_FASTEST` (scalar K1 and K3, which are faster on gem5), or a sum
+such as `ref::KCF_RVV_K2 + ref::KCF_RVV_K5`. The FFT is always scalar.
 `KCF_flow_test.cpp` tests it on frames it draws itself, where the true box is known.
 
 Tests: `test/unit_test/source/K1_test.cpp` ... `K6_test.cpp` and `K5_fft_test.cpp`. The scalar
@@ -166,9 +168,9 @@ with the scalar ones, including sizes that do not fill a whole vector.
 
 ### Running the KCF tests on Linux or WSL
 
-The commands are the same as for `Add`, only the test names are new. There are 739 tests:
-478 for the scalar kernels, 201 for the RVV kernels and 60 for `Add`. All tests of the
-previous version of the RVV kernels (727) passed on QEMU; the current version has not run there yet.
+The commands are the same as for `Add`, only the test names are new. There are 740 tests:
+478 for the scalar kernels, 202 for the RVV kernels and 60 for `Add`. All 739 tests of
+the previous version passed on QEMU; after that the K5 norm changed and one tracker test was added.
 
 **1. Put the project in a folder whose path has no spaces.** The run commands are not expected
 to work from a path with spaces. From WSL, for example:

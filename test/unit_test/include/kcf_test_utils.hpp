@@ -2,17 +2,35 @@
 
 // Helpers shared by the KCF kernel tests (K1 .. K6).
 
+#include <cstdint>
+
 #include "gtest_lite.hpp"
 #include "riscv_utils.hpp"
 #include "riscv_math.hpp"
 
-// Fill n floats with values in [low, high]. The seed makes every run use the same data.
+// Random numbers from 0 to 32767. Not rand(): every C library has its own rand(), so Windows,
+// Linux (QEMU) and gem5 would each test different data. This gives the same numbers everywhere.
+class PortableRandom
+{
+public:
+    explicit PortableRandom(uint32_t seed) : state_(seed) {}
+    int Get()
+    {
+        state_ = state_ * 214013u + 2531011u;        // linear congruential generator, modulo 2^32
+        return (int)((state_ >> 16) & 0x7FFF);       // the upper bits are the more random ones
+    }
+
+private:
+    uint32_t state_;
+};
+
+// Fill n floats with values in [low, high]. The same seed gives the same data on every system.
 inline void FillRandom(float* data, int n, float low, float high, unsigned int seed)
 {
     constexpr int STEPS = 10000;
-    RandomInt<int> random(0, STEPS, seed);
+    PortableRandom random(seed);
     for (int i = 0; i < n; i++)
-        data[i] = low + (high - low) * ((float)random.get() / (float)STEPS);
+        data[i] = low + (high - low) * ((float)(random.Get() % (STEPS + 1)) / (float)STEPS);
 }
 
 // |expected - actual| <= tolerance. False for NaN.

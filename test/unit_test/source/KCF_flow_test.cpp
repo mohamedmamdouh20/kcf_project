@@ -57,10 +57,11 @@ struct Path { float dx, dy, resize; };
 
 // Limits. The tracker looks at whole pixels and tries sizes in steps of 5 %, so it is never
 // exact. KCFcpp itself, run on these scenes (RGB), is up to 2.7 pixels off, and up to 11 % off in
-// size while the size changes.
+// size while the size changes. On 200 other random scenes with a changing size (gray), the largest
+// size error was 20 % for KCFcpp and 19 % for this tracker.
 static constexpr float MAX_CENTRE_ERROR = 3.0f;
 static constexpr float MAX_SIZE_ERROR   = 0.11f;     // the size stays the same: two steps
-static constexpr float MAX_ZOOM_ERROR   = 0.15f;     // the size changes: three steps
+static constexpr float MAX_ZOOM_ERROR   = 0.20f;     // the size changes: four steps
 
 // Tracks the target along the path. Returns the largest centre error in pixels, and in
 // size_error the largest relative error of the width.

@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 file(GLOB_RECURSE SOURCES source/*.cpp)
 
 # K2 and K5 keep many vector registers in use. GCC's first scheduling pass reorders the loads so
-# that they run out and values go to memory and back (seen in working_example), so it is off.
+# that they run out and values go to memory and back, so it is off.
 set_source_files_properties(source/K2_rvv.cpp source/K5_rvv.cpp
                             PROPERTIES COMPILE_OPTIONS "-fno-schedule-insns")
 

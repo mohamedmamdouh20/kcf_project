@@ -5,7 +5,7 @@ Tracks a whole video with the KCF tracker on QEMU, scores it, and draws the resu
     python3 scripts/kcf_video.py SEQUENCE [--out out_video] [--frames N]
 
 SEQUENCE is a folder in one of these layouts:
-    images.txt, region.txt, groundtruth.txt     (KCFcpp / VOT; what working_example uses)
+    images.txt, region.txt, groundtruth.txt     (KCFcpp / VOT)
     img/0001.jpg ..., groundtruth_rect.txt      (as downloaded from the OTB benchmark)
 
 The tracker gets only the box of frame 1. It runs with the scalar kernels, and with the RVV version

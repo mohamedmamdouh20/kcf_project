@@ -86,7 +86,7 @@ cmake --build build -j$1
 ```
 
 Configure fails fast if nexus-am or `gem5.opt` is missing, which is why steps
-3–5 come first. See `README.md` for all cache variables.
+3–5 come first. All cache variables are at the top of `CMakeLists.txt`.
 
 ## 7. Run
 

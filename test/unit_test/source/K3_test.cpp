@@ -14,7 +14,7 @@
 
 static constexpr int MAX_W = 70, MAX_H = 27;
 static constexpr int MAX_CELLS = (MAX_W / 4) * (MAX_H / 4);
-static constexpr double REL_TOLERANCE = 1e-5;        // same as working_example's K3 test
+static constexpr double REL_TOLERANCE = 1e-5;        // rounding only: sums in another order
 
 static double TentWeight(int pixel, int cell)
 {

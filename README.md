@@ -215,6 +215,23 @@ cmake --build build --target run_K6_test_gem5
 
 These runs are still correctness tests; the benchmarks below measure the speed.
 
+### Tracking a whole video on QEMU
+
+`scripts/kcf_video.py` tracks every frame of a sequence with the scalar and with the RVV kernels,
+compares each box with the one marked by hand, and draws a video (red = marked, green = tracker).
+It needs `sudo apt install python3-pil ffmpeg`.
+
+```bash
+cmake --fresh -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/riscv64_xs_toolchain.cmake \
+  -DGEM5_EXTRA_ARGS="--disable-difftest;--maxinsts=2000000000"
+cmake --build build --target KCF_video_qemu
+python3 scripts/kcf_video.py ~/kcf_test/seqs/real_david --out ~/kcf_david
+```
+
+The sequence folder is either `images.txt` + `region.txt` + `groundtruth.txt`, or `img/` +
+`groundtruth_rect.txt` as in the OTB benchmark. The frames are not part of this repository.
+Results: `results.txt`, the boxes, and `video.mp4`. QEMU does not measure speed.
+
 ### Measuring the speed on gem5
 
 Only gem5 numbers count; the counters on QEMU are not cycles. gem5 stops after 40 million

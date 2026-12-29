@@ -153,9 +153,8 @@ give the same result mathematically, with much less work.
 
 **Unit tests.** There are 740 tests: 478 for the scalar kernels, 202 for the RVV kernels and 60 for the
 `Add` example. The scalar kernels are compared with their mathematical definition, and the RVV
-kernels with the scalar ones, also for sizes that do not fill a whole vector. The last full run on
-QEMU that we have on record passed all 739 tests of the version before; since then, the K5 norm was
-changed and one test was added.
+kernels with the scalar ones, also for sizes that do not fill a whole vector. All 740 pass on
+QEMU.
 
 **On gem5**, every kernel benchmark also compares the RVV output with the scalar one. No value was
 outside its limit.

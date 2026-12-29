@@ -8,16 +8,21 @@ SEQUENCE is a folder in one of these layouts:
     images.txt, region.txt, groundtruth.txt     (KCFcpp / VOT; what working_example uses)
     img/0001.jpg ..., groundtruth_rect.txt      (as downloaded from the OTB benchmark)
 
-The tracker gets only the box of frame 1. It runs twice at the same time: with the scalar kernels,
-and with the RVV version of all six kernels. Then every box is compared with the one marked by hand:
+The tracker gets only the box of frame 1. It runs with the scalar kernels, and with the RVV version
+of all six kernels. Then every box is compared with the one marked by hand:
     centre error      distance between the centres of the two boxes, in pixels
     precision@20px    part of the frames with a centre error of at most 20 pixels
     IoU               area shared by both boxes / area covered by them together; 1 = the same box
     success           part of the frames with an IoU above 0.5
 Frame 1 is not scored, because its box is given.
 
-Output, in --out:  results.txt, boxes_scalar.txt, boxes_rvv.txt, and video.mp4 (needs ffmpeg) or
-video.gif (without it). Red = marked by hand, green = the RVV tracker.
+A third run checks RVV against scalar frame by frame: before every frame the RVV tracker is put
+where the scalar one is, and their boxes after the frame must agree. The two free runs may drift
+apart: a rounding difference far below a pixel can change which whole pixel the search starts from,
+and every later frame builds on that. So their difference is printed, but not judged.
+
+Output, in --out:  results.txt, boxes_scalar.txt, boxes_rvv.txt, boxes_same_start.txt, and
+video.mp4 (needs ffmpeg) or video.gif (without it). Red = marked by hand, green = the RVV tracker.
 
 Needs Pillow (sudo apt install python3-pil). QEMU checks correctness; it does not measure speed.
 """
@@ -37,7 +42,7 @@ GIF_STEP = 3                # the GIF shows every third frame, to keep it small
 MAX_CENTRE_ERROR = 20.0
 MIN_IOU = 0.5
 MIN_PRECISION = 0.8         # below this the target counts as lost
-SAME_BOX = 1.0              # largest allowed difference between scalar and RVV, in pixels
+SAME_BOX = 0.01             # largest allowed difference in one frame between scalar and RVV, in pixels
 OTB_FIRST_FRAME = {"david": 300}   # OTB marks David only from this image on
 
 
@@ -185,7 +190,7 @@ def main():
     print(f"{len(images)} frames of {size[0]} x {size[1]}, first box {first}", flush=True)
 
     running, files = [], {}
-    for name, kernels in (("scalar", "scalar"), ("rvv", "all")):
+    for name, kernels in (("scalar", "scalar"), ("rvv", "all"), ("same_start", "same_start")):
         files[name] = os.path.join(a.out, f"boxes_{name}.txt")
         command = a.run_with.split() + [os.path.abspath(a.app), raw, str(size[0]), str(size[1])]
         command += [str(v) for v in first] + [kernels, files[name]]
@@ -197,10 +202,14 @@ def main():
     boxes = {name: read_boxes(path) for name, path in files.items()}
     if any(len(b) != len(images) for b in boxes.values()):
         sys.exit("the tracker did not write one box per frame")
-    difference = max(abs(s - v) for bs, bv in zip(boxes["scalar"], boxes["rvv"]) for s, v in zip(bs, bv))
+
+    def difference(name):
+        return max(abs(s - v) for bs, bv in zip(boxes["scalar"], boxes[name]) for s, v in zip(bs, bv))
+
+    one_frame = difference("same_start")
 
     lines = [f"{os.path.basename(os.path.abspath(a.sequence))}: {len(images)} frames"]
-    good = difference <= SAME_BOX
+    good = one_frame <= SAME_BOX
     for name in ("scalar", "rvv"):
         s = scores(boxes[name], truth)
         if s is None:
@@ -210,7 +219,9 @@ def main():
         lines.append(f"{name:6}: precision@20px {100 * s['precision']:.1f} %, mean centre error {s['error']:.2f} px, "
                      f"mean IoU {s['iou']:.3f}, success {100 * s['success']:.1f} %  ({s['frames']} frames scored)")
         good = good and s["precision"] >= MIN_PRECISION
-    lines.append(f"largest difference between the scalar and RVV boxes: {difference:.3f} px")
+    lines.append(f"RVV against scalar, same start in every frame: largest difference {one_frame:.3f} px "
+                 f"(limit {SAME_BOX} px)")
+    lines.append(f"RVV against scalar, each on its own for the whole video: {difference('rvv'):.3f} px (not judged)")
     lines.append("Tracking is correct." if good else "Tracking is NOT correct.")
     print("\n".join(lines))
     with open(os.path.join(a.out, "results.txt"), "w") as f:

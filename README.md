@@ -225,8 +225,24 @@ It needs `sudo apt install python3-pil ffmpeg`.
 cmake --fresh -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/riscv64_xs_toolchain.cmake \
   -DGEM5_EXTRA_ARGS="--disable-difftest;--maxinsts=2000000000"
 cmake --build build --target KCF_video_qemu
-python3 scripts/kcf_video.py ~/kcf_test/seqs/real_david --out ~/kcf_david
+python3 scripts/kcf_video.py ~/kcf_test/seqs/david --out ~/kcf_david
 ```
+
+The "David" sequence is in OpenCV's test data. The video has 770 frames; boxes are marked for the last
+471, from frame 300. The script knows this if the folder is named `david`:
+
+```bash
+mkdir -p ~/kcf_test/seqs/david/img && cd ~/kcf_test/seqs/david
+U=https://raw.githubusercontent.com/opencv/opencv_extra/4.x/testdata/cv/tracking/david
+curl -fL -o david.webm $U/data/david.webm
+curl -fL -o groundtruth_rect.txt $U/gt.txt
+ffmpeg -i david.webm -vsync 0 img/%04d.png
+```
+
+RVV is checked against scalar with the same start position in every frame (limit 0.01 pixel). Over a
+whole video the two may drift apart by some pixels without any kernel being wrong: the tracker drops
+the fraction of its window position, so a tiny rounding difference (24.004 and 23.996) can select a
+different pixel, and every later frame builds on that.
 
 The sequence folder is either `images.txt` + `region.txt` + `groundtruth.txt`, or `img/` +
 `groundtruth_rect.txt` as in the OTB benchmark. The frames are not part of this repository.

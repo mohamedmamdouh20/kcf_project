@@ -12,10 +12,13 @@
  *       BOXES          output: one line x,y,w,h per frame
  *
  * same_start compares RVV with scalar one frame at a time: before every frame the RVV tracker is
- * put where the scalar tracker is, and its box after the frame is written. Left alone, the two
- * drift apart without any kernel being wrong. The tracker drops the fraction of its window
- * position, so 24.0001 and 23.9999 become pixels 24 and 23, and every later frame builds on that.
- * The RVV tracker keeps the model it learned itself, so K5 training is compared as well.
+ * put where the scalar tracker is. It keeps the model it learned itself, so K5 training is compared
+ * as well. Every line gets two more numbers after the box:
+ *   - the largest difference between the two response maps (K1 to K5), divided by the peak
+ *   - 1 if K6 scalar and K6 RVV find the same peak in the same map, otherwise 0
+ * The maps are compared, and not only the boxes, because the tracker makes all-or-nothing choices
+ * after them: which cell is the highest, which whole pixel to start from. When two choices are
+ * nearly tied, a rounding difference decides, and the boxes differ without any kernel being wrong.
  */
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +26,7 @@
 
 #include "image.hpp"
 #include "KCF_flow.hpp"
+#include "kcf_rvv.hpp"
 
 static ref::KcfState state;                      // static: about 700 KB, too large for the stack
 static ref::KcfState scalar_state;               // only for same_start
@@ -33,6 +37,26 @@ static int KernelMask(const char *name)
     if (strcmp(name, "fastest") == 0) return ref::KCF_RVV_FASTEST;
     if (strcmp(name, "all") == 0 || strcmp(name, "same_start") == 0) return ref::KCF_RVV_ALL;
     return -1;
+}
+
+/* Largest difference between the maps of the last search of both trackers, relative to the peak. */
+static float MapDifference(const ref::KcfState &a, const ref::KcfState &b)
+{
+    float largest = 0.0f, peak = 0.0f;
+    for (int i = 0; i < a.model.rows * a.model.cols; i++)
+    {
+        const float d = a.response[i] > b.response[i] ? a.response[i] - b.response[i] : b.response[i] - a.response[i];
+        if (!(d <= largest)) largest = d;                    /* written so that NaN is kept */
+        if (a.response[i] > peak) peak = a.response[i];
+    }
+    return largest / peak;
+}
+
+static bool SamePeak(const ref::KcfState &s)
+{
+    const ref::K6Peak a = ref::k6_peak_scalar(s.response, s.model.rows, s.model.cols);
+    const ref::K6Peak b = vec::k6_peak_rvv(s.response, s.model.rows, s.model.cols);
+    return a.value == b.value && a.dx == b.dx && a.dy == b.dy;
 }
 
 int main(int argc, char **argv)
@@ -80,7 +104,14 @@ int main(int argc, char **argv)
             }
             box = ref::kcf_flow(state, frame);
         }
-        fprintf(boxes, "%.3f,%.3f,%.3f,%.3f\n", box.x, box.y, box.w, box.h);
+        fprintf(boxes, "%.3f,%.3f,%.3f,%.3f", box.x, box.y, box.w, box.h);
+        if (same_start)
+        {
+            const bool searched = count > 0;                 /* frame 1 only learns */
+            fprintf(boxes, ",%.3e,%d", searched ? MapDifference(scalar_state, state) : 0.0f,
+                    searched ? (int)SamePeak(state) : 1);
+        }
+        fprintf(boxes, "\n");
         if ((count + 1) % 50 == 0) { printf("%s: %d frames\n", argv[8], count + 1); fflush(stdout); }
     }
     fclose(frames);

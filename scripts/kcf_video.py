@@ -17,9 +17,14 @@ of all six kernels. Then every box is compared with the one marked by hand:
 Frame 1 is not scored, because its box is given.
 
 A third run checks RVV against scalar frame by frame: before every frame the RVV tracker is put
-where the scalar one is, and their boxes after the frame must agree. The two free runs may drift
-apart: a rounding difference far below a pixel can change which whole pixel the search starts from,
-and every later frame builds on that. So their difference is printed, but not judged.
+where the scalar one is. Then these must agree:
+    response maps     the result of K1 to K5, before the tracker chooses anything
+    peak              K6 scalar and K6 RVV on the same map
+    boxes             in at least 99 % of the frames
+The tracker makes all-or-nothing choices: which cell is the highest, which whole pixel to start
+from. When two choices are nearly tied, a rounding difference decides, and the boxes differ without
+any kernel being wrong; such frames are listed. For the same reason the two free runs may drift
+apart, because every frame builds on the one before. Their difference is printed, but not judged.
 
 Output, in --out:  results.txt, boxes_scalar.txt, boxes_rvv.txt, boxes_same_start.txt, and
 video.mp4 (needs ffmpeg) or video.gif (without it). Red = marked by hand, green = the RVV tracker.
@@ -42,7 +47,11 @@ GIF_STEP = 3                # the GIF shows every third frame, to keep it small
 MAX_CENTRE_ERROR = 20.0
 MIN_IOU = 0.5
 MIN_PRECISION = 0.8         # below this the target counts as lost
-SAME_BOX = 0.01             # largest allowed difference in one frame between scalar and RVV, in pixels
+# RVV against scalar, one frame at a time. Measured on David: maps up to 0.013 % apart; with a small
+# deliberate error in K5 training, 5 % in a typical frame.
+SAME_MAP = 0.001            # largest allowed difference of the response maps, relative to the peak
+SAME_BOX = 0.01             # boxes closer than this are the same, in pixels
+MAX_TIES = 0.01             # part of the frames in which a near tie may lead to another box
 OTB_FIRST_FRAME = {"david": 300}   # OTB marks David only from this image on
 
 
@@ -95,6 +104,13 @@ def load_sequence(folder):
             images = images[start:start + len(truth)]
         return images, truth[0], truth
     sys.exit(f"{folder}: found neither images.txt nor img/ with groundtruth_rect.txt")
+
+
+def read_map_checks(path):
+    """The two numbers after each box in the same_start run: map difference, and 1 = same K6 peak."""
+    with open(path) as f:
+        rows = [line.split(",") for line in f if line.strip()]
+    return [float(r[4]) for r in rows], [int(r[5]) for r in rows]
 
 
 def centre_error(a, b):
@@ -203,13 +219,16 @@ def main():
     if any(len(b) != len(images) for b in boxes.values()):
         sys.exit("the tracker did not write one box per frame")
 
-    def difference(name):
-        return max(abs(s - v) for bs, bv in zip(boxes["scalar"], boxes[name]) for s, v in zip(bs, bv))
+    def differences(name):
+        return [max(abs(s - v) for s, v in zip(bs, bv)) for bs, bv in zip(boxes["scalar"], boxes[name])]
 
-    one_frame = difference("same_start")
+    map_difference, same_peak = read_map_checks(files["same_start"])
+    one_frame = differences("same_start")
+    ties = [i + 1 for i, d in enumerate(one_frame) if not d <= SAME_BOX]
+    checks = [all(d <= SAME_MAP for d in map_difference), all(same_peak), len(ties) <= MAX_TIES * len(images)]
 
     lines = [f"{os.path.basename(os.path.abspath(a.sequence))}: {len(images)} frames"]
-    good = one_frame <= SAME_BOX
+    good = all(checks)
     for name in ("scalar", "rvv"):
         s = scores(boxes[name], truth)
         if s is None:
@@ -219,9 +238,16 @@ def main():
         lines.append(f"{name:6}: precision@20px {100 * s['precision']:.1f} %, mean centre error {s['error']:.2f} px, "
                      f"mean IoU {s['iou']:.3f}, success {100 * s['success']:.1f} %  ({s['frames']} frames scored)")
         good = good and s["precision"] >= MIN_PRECISION
-    lines.append(f"RVV against scalar, same start in every frame: largest difference {one_frame:.3f} px "
-                 f"(limit {SAME_BOX} px)")
-    lines.append(f"RVV against scalar, each on its own for the whole video: {difference('rvv'):.3f} px (not judged)")
+    verdict = ["ok" if c else "WRONG" for c in checks]
+    lines.append("RVV against scalar, same start in every frame:")
+    lines.append(f"  response maps (K1-K5): at most {100 * max(map_difference):.4f} % apart, "
+                 f"limit {100 * SAME_MAP:.1f} %: {verdict[0]}")
+    lines.append(f"  peak (K6): the same in {sum(same_peak)} of {len(images)} frames: {verdict[1]}")
+    lines.append(f"  boxes: the same in {len(images) - len(ties)} of {len(images)} frames, "
+                 f"largest difference {max(one_frame):.3f} px: {verdict[2]}")
+    if ties:
+        lines.append(f"  frames with another box: {', '.join(map(str, ties[:10]))}{' ...' if len(ties) > 10 else ''}")
+    lines.append(f"RVV against scalar, each on its own for the whole video: {max(differences('rvv')):.3f} px (not judged)")
     lines.append("Tracking is correct." if good else "Tracking is NOT correct.")
     print("\n".join(lines))
     with open(os.path.join(a.out, "results.txt"), "w") as f:

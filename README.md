@@ -239,10 +239,12 @@ curl -fL -o groundtruth_rect.txt $U/gt.txt
 ffmpeg -i david.webm -vsync 0 img/%04d.png
 ```
 
-RVV is checked against scalar with the same start position in every frame (limit 0.01 pixel). Over a
-whole video the two may drift apart by some pixels without any kernel being wrong: the tracker drops
-the fraction of its window position, so a tiny rounding difference (24.004 and 23.996) can select a
-different pixel, and every later frame builds on that.
+RVV is checked against scalar with the same start position in every frame: the response maps (K1 to K5)
+may differ by at most 0.1 % of the peak, K6 must find the same peak in the same map, and the boxes must
+agree in at least 99 % of the frames. The boxes cannot always agree, because the tracker makes
+all-or-nothing choices. In frame 260 of David two cells of the map are equal to six digits, and the
+rounding decides which one is the peak: the boxes differ by 0.07 pixel. Over a whole video the two
+trackers may drift apart by some pixels for the same reason, without any kernel being wrong.
 
 The sequence folder is either `images.txt` + `region.txt` + `groundtruth.txt`, or `img/` +
 `groundtruth_rect.txt` as in the OTB benchmark. The frames are not part of this repository.

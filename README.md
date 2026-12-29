@@ -231,6 +231,9 @@ cmake --build build --target run_K5_benchmark_gem5    # one kernel, scalar and R
 cmake --build build --target run_KCF_benchmark_gem5   # the whole tracker, per kernel and total
 ```
 
+The tracker run is long: on gem5 it times one frame, on QEMU two. An earlier version with two frames
+filled 8 GB of memory on gem5, so give WSL more than that if you can.
+
 Every benchmark ends with `Output is correct.` and uses real frames (`images/kcf_seq.hpp`: 3 frames
 of the "David" sequence, taken from the `working_example` project). The log is
 `build/benchmark/<target>.log`.

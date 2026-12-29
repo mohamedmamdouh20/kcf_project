@@ -1,11 +1,13 @@
 /*
  * The whole tracker on real frames, first with the scalar kernels, then with the fastest version
- * of each: RVV for K2, K4, K5 and K6, scalar for K1 and K3 (their speedup is about 1 here; the
- * RVV versions are measured in K1_benchmark and K3_benchmark).
+ * of each: RVV for K2, K4, K5 and K6, scalar for K1 and K3 (both runs use the same code there,
+ * so their speedup is about 1; the RVV versions are measured in K1_benchmark and K3_benchmark).
  * Prints cycles and instructions per stage, the total, and the speedup.
  *
- * Frame 1 only trains and is not timed. Frames 2 and 3 run the full tracker, with the scale
- * search. The FFT is scalar in both runs.
+ * Frame 1 only trains and is not timed. The next frames run the full tracker, with the scale
+ * search: one frame on gem5, because a longer run needed more memory than the computer had, and
+ * two on QEMU. The FFT is scalar in both runs.
+ * Every step prints a line when it is done, so a stopped run still shows its results so far.
  *
  * gem5 stops after 40 million instructions by default, which is too few: configure with
  *     -DGEM5_EXTRA_ARGS="--disable-difftest;--maxinsts=2000000000"
@@ -13,23 +15,31 @@
  */
 #include "kcf_benchmark.hpp"
 
+#ifdef RISCV_QEMU
+static constexpr int FRAMES = kcf_seq_frames;
+#else
+static constexpr int FRAMES = 2;                 // 1 to train + 1 timed
+#endif
+static_assert(FRAMES >= 2 && FRAMES <= kcf_seq_frames);
+
 static ref::KcfState state;
 
 struct Run
 {
     ref::KcfFlowStats stats;
     uint64_t          cycles, instructions;
-    ref::KcfBox       box[kcf_seq_frames];
+    ref::KcfBox       box[FRAMES];
 };
 static Run scalar_run, rvv_run;
 
-static void Track(Image<uint8_t> &frame, int kernels, Run &run)
+static void Track(const char *name, Image<uint8_t> &frame, int kernels, Run &run)
 {
     ref::KcfParams params = ref::KCF_DEFAULT_PARAMS;
     params.rvv = kernels;
     LoadFrame(frame, 0);
     ref::kcf_flow_init(state, frame, FirstBox(), params);
-    for (int f = 1; f < kcf_seq_frames; f++)
+    printf("%s: trained on frame 1\n", name);
+    for (int f = 1; f < FRAMES; f++)
     {
         LoadFrame(frame, f);
         Timer timer;
@@ -38,6 +48,8 @@ static void Track(Image<uint8_t> &frame, int kernels, Run &run)
         timer.Stop();
         run.cycles       += timer.ElapsedCycles();
         run.instructions += timer.ElapsedInstructions();
+        printf("%s: frame %d done, %llu cycles, %llu instr\n", name, f + 1,
+               (unsigned long long)timer.ElapsedCycles(), (unsigned long long)timer.ElapsedInstructions());
     }
 }
 
@@ -53,12 +65,12 @@ static void PrintRow(const char *name, uint64_t sc, uint64_t si, uint64_t vc, ui
 int main()
 {
     EnableVectorUnit();
-    const int timed = kcf_seq_frames - 1;
-    printf("KCF benchmark: %d x %d, %d timed frames, numbers per frame\n", kcf_seq_width, kcf_seq_height, timed);
+    const int timed = FRAMES - 1;
+    printf("KCF benchmark: %d x %d, %d timed frame(s), numbers per frame\n", kcf_seq_width, kcf_seq_height, timed);
 
     Image<uint8_t> frame(kcf_seq_width, kcf_seq_height);
-    Track(frame, ref::KCF_SCALAR, scalar_run);
-    Track(frame, ref::KCF_RVV_FASTEST, rvv_run);
+    Track("scalar", frame, ref::KCF_SCALAR, scalar_run);
+    Track("rvv", frame, ref::KCF_RVV_FASTEST, rvv_run);
 
     for (int k = 0; k < ref::KCF_STAGES; k++)
     {
@@ -72,7 +84,7 @@ int main()
     // Correct: both versions give the same box, close to the one marked by hand (KCF's usual
     // limit is 20 pixels between the centres).
     bool correct = true;
-    for (int f = 1; f < kcf_seq_frames; f++)
+    for (int f = 1; f < FRAMES; f++)
     {
         const ref::KcfBox &a = scalar_run.box[f], &b = rvv_run.box[f];
         const float *truth = kcf_seq_gt[f];

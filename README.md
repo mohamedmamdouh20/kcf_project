@@ -119,7 +119,6 @@ This tests only the scalar code, with Visual Studio:
 ```bat
 scripts\run_tests_windows.bat
 ```
-
 ## Authors
 
 - [mohamedmamdouh20](https://github.com/mohamedmamdouh20)

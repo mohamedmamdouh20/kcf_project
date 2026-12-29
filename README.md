@@ -120,6 +120,11 @@ This tests only the scalar code, with Visual Studio:
 scripts\run_tests_windows.bat
 ```
 
+## Authors
+
+- [mohamedmamdouh20](https://github.com/mohamedmamdouh20)
+- [mohamedossama1236-rgb](https://github.com/mohamedossama1236-rgb)
+
 ## Credits
 
 - Algorithm: J. F. Henriques and others, "High-Speed Tracking with Kernelized Correlation Filters", 2015.
